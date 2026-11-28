@@ -1454,8 +1454,8 @@ export default function LiquidationDetailClient({
   return (
     <div className="space-y-6 text-foreground">
       {/* HEADER ACTIONS BAR */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-border/80">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-3 border-b border-border/80">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
           <Button
             variant="outline"
             onClick={() => {
@@ -1479,14 +1479,16 @@ export default function LiquidationDetailClient({
               {isHospitalUser ? "Volver al Portal" : "Volver a Liquidaciones"}
             </span>
           </Button>
-          <div>
-            <h2 className="text-xl font-extrabold text-foreground flex items-center gap-2">
-              <Calculator className="h-5 w-5 text-emerald-500" />
-              Planilla de Liquidación y Débitos (LIQ-{String(liq.id).padStart(4, "0")})
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-extrabold text-foreground flex items-center gap-2">
+              <Calculator className="h-5 w-5 text-emerald-500 shrink-0" />
+              <span className="break-words">
+                Planilla de Liquidación y Débitos (LIQ-{String(liq.id).padStart(4, "0")})
+              </span>
             </h2>
             <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
               <span className="font-semibold text-foreground">Obra Social:</span>
-              <span className="font-extrabold text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-md border border-emerald-500/25">
+              <span className="font-extrabold text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-md border border-emerald-500/25 break-words">
                 {liq.rc?.cliente?.nombre || "Obra Social"}
               </span>
               {liq.rc?.cliente?.cuit && (
@@ -1497,7 +1499,7 @@ export default function LiquidationDetailClient({
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap self-start sm:self-center">
+        <div className="flex items-center gap-2 flex-wrap self-start md:self-center">
           {/* BOTÓN ASIGNARME / DESASIGNARME LIQUIDACIÓN (UEP Admin / Liquidador mientras esté editable) */}
           {!isHospitalUser && !isReadOnlyAuditorOnly && !isDistributed && !isClosed && (isAdmin || !wasNotifiedBefore) && (() => {
             const ownerName = String(liq.createdByName || "").trim();
@@ -1516,17 +1518,18 @@ export default function LiquidationDetailClient({
                   onClick={handleUnassignFromSelf}
                   disabled={assigningSelf || saving || goingBack}
                   title="Desasignarte esta liquidación para dejarla libre a otro operador"
-                  className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs"
+                  aria-label={assigningSelf ? "Liberando liquidación" : "Desasignarme"}
+                  className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs"
                 >
                   {assigningSelf ? (
                     <>
                       <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
-                      Liberando...
+                      <span className="hidden md:inline">Liberando...</span>
                     </>
                   ) : (
                     <>
                       <UserMinus className="h-3.5 w-3.5 shrink-0" />
-                      <span>Desasignarme</span>
+                      <span className="hidden md:inline">Desasignarme</span>
                     </>
                   )}
                 </Button>
@@ -1536,11 +1539,12 @@ export default function LiquidationDetailClient({
             if (isAssigned) {
               return (
                 <span
-                  className="inline-flex items-center gap-1.5 h-8.5 px-3 rounded-md border border-border bg-muted/50 text-muted-foreground font-semibold text-xs max-w-[240px]"
+                  className="inline-flex items-center gap-1.5 h-8.5 px-2.5 md:px-3 rounded-md border border-border bg-muted/50 text-muted-foreground font-semibold text-xs max-w-[240px]"
                   title={`Esta liquidación está asignada a ${ownerName}. Solo ${ownerName} puede desasignarla.`}
+                  aria-label={`Asignada a ${ownerName}`}
                 >
                   <Lock className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Asignada a {ownerName}</span>
+                  <span className="hidden md:inline truncate">Asignada a {ownerName}</span>
                 </span>
               );
             }
@@ -1552,17 +1556,18 @@ export default function LiquidationDetailClient({
                 onClick={handleAssignToSelf}
                 disabled={assigningSelf || saving || goingBack}
                 title="Asignarte esta liquidación como operador responsable"
-                className="border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs"
+                aria-label={assigningSelf ? "Asignando liquidación" : "Asignarme esta liquidación"}
+                className="border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs"
               >
                 {assigningSelf ? (
                   <>
                     <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
-                    Asignando...
+                    <span className="hidden md:inline">Asignando...</span>
                   </>
                 ) : (
                   <>
                     <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span>Asignarme esta liquidación</span>
+                    <span className="hidden md:inline">Asignarme esta liquidación</span>
                   </>
                 )}
               </Button>
@@ -1579,17 +1584,18 @@ export default function LiquidationDetailClient({
                   ? "No se puede notificar: la liquidación no posee facturas ni hospitales vinculados"
                   : "Notificar liquidación a los hospitales"
               }
-              className="bg-blue-600 hover:bg-blue-500 text-white font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-auto"
+              aria-label={notifying ? "Notificando hospital" : "Notificar Hospital"}
+              className="bg-blue-600 hover:bg-blue-500 text-white font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-auto"
             >
               {notifying ? (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Notificando...
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span className="hidden md:inline">Notificando...</span>
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Notificar Hospital
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden md:inline">Notificar Hospital</span>
                 </>
               )}
             </Button>
@@ -1605,17 +1611,18 @@ export default function LiquidationDetailClient({
                   ? "No se puede notificar: la liquidación no posee facturas ni hospitales vinculados"
                   : "Notificar rectificación de montos a los efectores sanitarios"
               }
-              className="bg-amber-600 hover:bg-amber-500 text-zinc-950 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs animate-in fade-in disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-auto"
+              aria-label={notifying ? "Rectificando liquidación" : "Notificar Rectificación"}
+              className="bg-amber-600 hover:bg-amber-500 text-zinc-950 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs animate-in fade-in disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-auto"
             >
               {notifying ? (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  Rectificando...
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span className="hidden md:inline">Rectificando...</span>
                 </>
               ) : (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Notificar Rectificación
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden md:inline">Notificar Rectificación</span>
                 </>
               )}
             </Button>
@@ -1626,15 +1633,16 @@ export default function LiquidationDetailClient({
             variant="outline"
             onClick={handleDownloadPendingReport}
             disabled={downloadingReport || saving || goingBack}
-            className="border-blue-500/30 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs"
+            className="border-blue-500/30 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs"
             title="Descargar reporte en estado Pendiente (sin norma legal asignada)"
+            aria-label="Reporte Pendiente"
           >
             {downloadingReport ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-500" />
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-500 shrink-0" />
             ) : (
-              <FileSpreadsheet className="h-4 w-4 text-blue-500" />
+              <FileSpreadsheet className="h-4 w-4 text-blue-500 shrink-0" />
             )}
-            <span className="hidden sm:inline">Reporte Pendiente</span>
+            <span className="hidden md:inline">Reporte Pendiente</span>
           </Button>
 
           {/* BOTÓN DESCARGAR REPORTE DISTRIBUIDO (SOLO CUANDO ESTÁ DISTRIBUIDA; para Hospitales se genera filtrado a su efector) */}
@@ -1643,7 +1651,7 @@ export default function LiquidationDetailClient({
               variant="outline"
               onClick={handleTriggerDistributedDownload}
               disabled={downloadingReport || saving || goingBack}
-              className="border-teal-500/30 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs"
+              className="border-teal-500/30 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs"
               title={
                 isHospitalUser
                   ? "Descargar reporte de distribución correspondiente a su establecimiento"
@@ -1651,13 +1659,14 @@ export default function LiquidationDetailClient({
                   ? "Descargar reporte oficial distribuido"
                   : "Asignar disposición ministerial y descargar reporte oficial distribuido"
               }
+              aria-label="Reporte Distribuido"
             >
               {downloadingReport ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-teal-500" />
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-teal-500 shrink-0" />
               ) : (
-                <FileSpreadsheet className="h-4 w-4 text-teal-500" />
+                <FileSpreadsheet className="h-4 w-4 text-teal-500 shrink-0" />
               )}
-              <span className="hidden sm:inline">Reporte Distribuido</span>
+              <span className="hidden md:inline">Reporte Distribuido</span>
             </Button>
           )}
 
@@ -1668,11 +1677,12 @@ export default function LiquidationDetailClient({
               variant="outline"
               onClick={() => setIsNotificationAuditModalOpen(true)}
               disabled={goingBack}
-              className="border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs"
+              className="border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs"
               title="Ver auditoría de avisos enviados y confirmaciones de lectura"
+              aria-label="Auditoría Avisos"
             >
-              <Bell className="h-4 w-4 text-violet-500" />
-              <span className="hidden sm:inline">Auditoría Avisos</span>
+              <Bell className="h-4 w-4 text-violet-500 shrink-0" />
+              <span className="hidden md:inline">Auditoría Avisos</span>
               {notificationHistory.length > 0 && (
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-violet-500/20 px-1 text-[10px] font-bold text-violet-700 dark:text-violet-300">
                   {notificationHistory.length}
@@ -1693,24 +1703,29 @@ export default function LiquidationDetailClient({
                   rel="noopener noreferrer"
                   download
                   className={cn(
-                    "inline-flex items-center gap-1.5 px-3 py-1.5 text-white rounded-lg font-bold text-xs transition-colors shadow-sm cursor-pointer",
+                    "inline-flex items-center justify-center gap-1.5 h-8.5 px-2.5 md:px-3 text-white rounded-md font-bold text-xs transition-colors shadow-xs cursor-pointer",
                     fileInfo.btnBg
                   )}
                   title={single.fileName || `Descargar comprobante (${fileInfo.label})`}
+                  aria-label={`Descargar Débitos (${fileInfo.label})`}
                 >
-                  <Icon className="h-4 w-4" />
-                  <span>Descargar Débitos ({fileInfo.label})</span>
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="hidden md:inline">Descargar Débitos ({fileInfo.label})</span>
                 </a>
               );
             })() : (
               <Button
                 variant="outline"
                 onClick={() => setIsAttachmentsModalOpen(true)}
-                className="border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 font-bold gap-1.5 text-xs h-8.5 cursor-pointer shadow-xs"
+                className="border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 font-bold gap-1.5 text-xs h-8.5 px-2.5 md:px-3 cursor-pointer shadow-xs"
                 title="Ver y descargar los comprobantes de débitos adjuntos"
+                aria-label={`Comprobantes (${attachments.length})`}
               >
-                <FileDown className="h-4 w-4 text-emerald-500" />
-                <span>Comprobantes ({attachments.length})</span>
+                <FileDown className="h-4 w-4 text-emerald-500 shrink-0" />
+                <span className="hidden md:inline">Comprobantes</span>
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500/20 px-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  {attachments.length}
+                </span>
               </Button>
             )
           )}

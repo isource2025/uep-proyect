@@ -1628,6 +1628,65 @@ export default function LiquidationDetailClient({
     );
   });
 
+  // Ajuste dinámico de ancho mínimo por columna numérica según el número más largo cargado
+  const computeNumericColMinWidth = (values: unknown[], minChars = 8) => {
+    let maxChars = minChars;
+    for (const val of values) {
+      const str = String(getInputDisplayValue(val) ?? "");
+      if (str.length > maxChars) {
+        maxChars = str.length;
+      }
+    }
+    return `calc(${maxChars + 2}ch + 1rem)`;
+  };
+
+  const editableById = new Map(editableDetails.map((item) => [item.id, item]));
+  const detailColMinWidths = {
+    totalFacturado: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).totalFacturado),
+      9
+    ),
+    creditos: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).creditos),
+      8
+    ),
+    debitos: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).debitos),
+      8
+    ),
+    ajustesOs: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).ajustesOs),
+      8
+    ),
+    pendientesCobro: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).pendientesCobro),
+      8
+    ),
+    pagosParcialesAnteriores: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).pagosParcialesAnteriores),
+      8
+    ),
+    ga: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).ga),
+      9
+    ),
+    ajusteRecupero: computeNumericColMinWidth(
+      filteredDetails.map((d: any) => (editableById.get(d.id) || d).ajusteRecupero),
+      8
+    ),
+  };
+
+  const agentColMinWidths = {
+    honorarios: computeNumericColMinWidth(
+      filteredAgentRows.map((a: any) => a.honorarios),
+      10
+    ),
+    sobreasignaciones: computeNumericColMinWidth(
+      filteredAgentRows.map((a: any) => a.sobreasignaciones),
+      10
+    ),
+  };
+
   // Dynamic Live Header Metrics calculated from agent distribution with exact cent arithmetic
   const liveTotalHonorarios = round2(
     isHospitalUser
@@ -3060,7 +3119,7 @@ export default function LiquidationDetailClient({
                         </TableCell>
 
                         {/* TOTAL FACTURADO */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
@@ -3068,12 +3127,13 @@ export default function LiquidationDetailClient({
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.totalFacturado)}
                             onChange={(e) => handleDetailInputChange(detail.id, "totalFacturado", e.target.value)}
-                            className="w-full text-right h-8 text-2xs bg-background border-border font-semibold focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            style={{ minWidth: detailColMinWidths.totalFacturado }}
+                            className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </TableCell>
 
                         {/* CREDITOS (Suma -> Verde) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
@@ -3081,12 +3141,13 @@ export default function LiquidationDetailClient({
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.creditos)}
                             onChange={(e) => handleDetailInputChange(detail.id, "creditos", e.target.value)}
-                            className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-emerald-600 dark:text-emerald-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            style={{ minWidth: detailColMinWidths.creditos }}
+                            className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-emerald-600 dark:text-emerald-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </TableCell>
 
                         {/* DEBITOS (Resta -> Rojo) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
@@ -3094,27 +3155,29 @@ export default function LiquidationDetailClient({
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.debitos)}
                             onChange={(e) => handleDetailInputChange(detail.id, "debitos", e.target.value)}
-                            className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            style={{ minWidth: detailColMinWidths.debitos }}
+                            className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </TableCell>
 
                         {/* AJUSTES OS (Verde si positivo, Rojo si negativo) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.ajustesOs)}
                             onChange={(e) => handleDetailInputChange(detail.id, "ajustesOs", e.target.value)}
+                            style={{ minWidth: detailColMinWidths.ajustesOs }}
                             className={cn(
-                              "w-full text-right h-8 text-2xs bg-background border-border font-semibold focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
+                              "w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
                               ajOs < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"
                             )}
                           />
                         </TableCell>
 
                         {/* PENDIENTES COBRO (Resta -> Rojo) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
@@ -3122,12 +3185,13 @@ export default function LiquidationDetailClient({
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.pendientesCobro)}
                             onChange={(e) => handleDetailInputChange(detail.id, "pendientesCobro", e.target.value)}
-                            className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            style={{ minWidth: detailColMinWidths.pendientesCobro }}
+                            className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </TableCell>
 
                         {/* PAGOS PARCIALES ANTERIORES (Resta -> Rojo) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
@@ -3135,14 +3199,15 @@ export default function LiquidationDetailClient({
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.pagosParcialesAnteriores)}
                             onChange={(e) => handleDetailInputChange(detail.id, "pagosParcialesAnteriores", e.target.value)}
-                            className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            style={{ minWidth: detailColMinWidths.pagosParcialesAnteriores }}
+                            className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </TableCell>
 
                         {/* BRUTO A PAGAR */}
                         <TableCell
                           className={cn(
-                            "text-right font-bold text-3xs px-2 py-1",
+                            "text-right font-mono tabular-nums font-bold text-3xs px-2 py-1 whitespace-nowrap",
                             isExcedido ? "text-red-600 dark:text-red-400 font-extrabold" : "text-foreground"
                           )}
                         >
@@ -3161,7 +3226,7 @@ export default function LiquidationDetailClient({
                         </TableCell>
 
                         {/* GA (Resta -> Rojo) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           {(() => {
                             const rowGaPercent =
                               editState.gaPercent !== undefined &&
@@ -3176,7 +3241,10 @@ export default function LiquidationDetailClient({
                             const isCustomPct = !standardPcts.includes(rowGaPercent);
 
                             return (
-                              <div className="flex flex-col gap-1 min-w-[90px]">
+                              <div
+                                className="flex flex-col gap-1"
+                                style={{ minWidth: detailColMinWidths.ga }}
+                              >
                                 <div className="flex items-center justify-end gap-1">
                                   <select
                                     disabled={isLockedForLiquidationEdits || saving}
@@ -3210,7 +3278,7 @@ export default function LiquidationDetailClient({
                                   disabled={isLockedForLiquidationEdits || saving}
                                   value={getInputDisplayValue(editState.ga)}
                                   onChange={(e) => handleDetailInputChange(detail.id, "ga", e.target.value)}
-                                  className="w-full text-right h-7 text-2xs bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                  className="w-full text-right h-7 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 />
                               </div>
                             );
@@ -3218,7 +3286,7 @@ export default function LiquidationDetailClient({
                         </TableCell>
 
                         {/* ADELANTOS (Resta -> Rojo) */}
-                        <TableCell className="text-right px-1 py-1">
+                        <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                           <Input
                             type="number"
                             step="0.01"
@@ -3226,14 +3294,15 @@ export default function LiquidationDetailClient({
                             disabled={isLockedForLiquidationEdits || saving}
                             value={getInputDisplayValue(editState.ajusteRecupero)}
                             onChange={(e) => handleDetailInputChange(detail.id, "ajusteRecupero", e.target.value)}
-                            className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            style={{ minWidth: detailColMinWidths.ajusteRecupero }}
+                            className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-red-600 dark:text-red-400 focus-visible:ring-emerald-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </TableCell>
 
                         {/* NETO A PAGAR */}
                         <TableCell
                           className={cn(
-                            "text-right font-extrabold text-2xs px-2 py-1 rounded",
+                            "text-right font-mono tabular-nums font-extrabold text-2xs px-2 py-1 rounded whitespace-nowrap",
                             isExcedido || neto < 0
                               ? "text-red-600 dark:text-red-400 bg-red-500/10"
                               : "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
@@ -3949,7 +4018,7 @@ export default function LiquidationDetailClient({
                           </TableCell>
 
                           {/* HONORARIOS INDIVIDUALES */}
-                          <TableCell className="text-right px-1 py-1">
+                          <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                             {isHospitalUser && !isAgentEditingLocked ? (
                               <Input
                                 type="number"
@@ -3960,17 +4029,18 @@ export default function LiquidationDetailClient({
                                 onChange={(e) =>
                                   handleAgentInputChange(agent.agentId, "honorarios", e.target.value)
                                 }
-                                className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-teal-600 dark:text-teal-400 focus-visible:ring-teal-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                style={{ minWidth: agentColMinWidths.honorarios }}
+                                className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-teal-600 dark:text-teal-400 focus-visible:ring-teal-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             ) : (
-                              <span className="font-mono text-3xs font-semibold text-teal-600 dark:text-teal-400 px-2">
+                              <span className="font-mono tabular-nums text-3xs font-semibold text-teal-600 dark:text-teal-400 px-2">
                                 {formatCurrency(agent.honorarios)}
                               </span>
                             )}
                           </TableCell>
 
                           {/* SOBREASIGNACION INDIVIDUAL */}
-                          <TableCell className="text-right px-1 py-1">
+                          <TableCell className="text-right px-1 py-1 whitespace-nowrap">
                             {isHospitalUser && !isAgentEditingLocked ? (
                               <Input
                                 type="number"
@@ -3981,17 +4051,18 @@ export default function LiquidationDetailClient({
                                 onChange={(e) =>
                                   handleAgentInputChange(agent.agentId, "sobreasignaciones", e.target.value)
                                 }
-                                className="w-full text-right h-8 text-2xs bg-background border-border font-semibold text-indigo-600 dark:text-indigo-400 focus-visible:ring-indigo-500 disabled:opacity-75 px-1 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                style={{ minWidth: agentColMinWidths.sobreasignaciones }}
+                                className="w-full text-right h-8 text-2xs font-mono tabular-nums bg-background border-border font-semibold text-indigo-600 dark:text-indigo-400 focus-visible:ring-indigo-500 disabled:opacity-75 px-2 py-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             ) : (
-                              <span className="font-mono text-3xs font-semibold text-indigo-600 dark:text-indigo-400 px-2">
+                              <span className="font-mono tabular-nums text-3xs font-semibold text-indigo-600 dark:text-indigo-400 px-2">
                                 {formatCurrency(agent.sobreasignaciones)}
                               </span>
                             )}
                           </TableCell>
 
                           {/* TOTAL AGENTE */}
-                          <TableCell className="text-right font-bold text-3xs px-2 py-1 text-foreground bg-muted/20">
+                          <TableCell className="text-right font-mono tabular-nums font-bold text-3xs px-2 py-1 text-foreground bg-muted/20 whitespace-nowrap">
                             {formatCurrency(totalAgente)}
                           </TableCell>
 

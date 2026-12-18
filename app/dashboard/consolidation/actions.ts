@@ -9,6 +9,7 @@ import { isUserAdmin, isUserHospital, isUserReadOnlyAuditor, isUserUepOperator }
 import { resolveUserEmpresaId } from "@/lib/hospital-resolver";
 import { cleanCuit } from "@/lib/hospital-mapping";
 import { detectErpBillingCircuit } from "@/lib/erp-circuit";
+import { formatLiquidationCode } from "@/lib/liquidation-number";
 import type {
   ConsolidationAgentRow,
   ConsolidationBatchData,
@@ -184,9 +185,13 @@ async function hydrateLiquidationsForConsolidation(
     const convenio = circuit.convenioLabel as ConvenioTgp;
     const ctaCteTgp = circuit.ctaCteTgp as CtaCteTgp;
 
-    const code = `LIQ-${String(liq.id).padStart(4, "0")}`;
+    const code = formatLiquidationCode({
+      id: liq.id,
+      rc: liq.rc,
+      periodAnio: liq.periodAnio,
+    });
     const mesCarga = (liq.mesCarga || `${String(liq.periodMes).padStart(2, "0")}/${liq.periodAnio}`).trim();
-    const displayLabel = `Liq. N° ${liq.id} - ${clienteSigla} - ${mesCarga}`;
+    const displayLabel = `${code} - ${clienteSigla} - ${mesCarga}`;
     const expediente = (liq.expediente || "").trim();
     const normaLegal = (liq.normaLegal || "").trim();
 
@@ -671,9 +676,18 @@ export async function closeConsolidationBatchAction(input: {
       if (eligible.length !== uniqueIds.length) {
         const eligibleSet = new Set(eligible.map((e) => e.id));
         const invalidIds = uniqueIds.filter((id) => !eligibleSet.has(id));
+        const invalidLiqs = await tx.liquidacion.findMany({
+          where: { id: { in: invalidIds } },
+          select: {
+            id: true,
+            periodAnio: true,
+            rc: { select: { idLiquidacion: true, fecha: true } },
+          },
+        });
+        const invalidById = new Map(invalidLiqs.map((l) => [l.id, l]));
         throw new Error(
           `No se pudo cerrar el lote: las liquidaciones ${invalidIds
-            .map((id) => `LIQ-${String(id).padStart(4, "0")}`)
+            .map((id) => formatLiquidationCode(invalidById.get(id) ?? { id }))
             .join(", ")} ya fueron cerradas o cambiaron de estado. Recargue la bandeja e intente nuevamente.`
         );
       }

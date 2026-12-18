@@ -28,6 +28,7 @@ import {
   Plus,
   UserCheck,
 } from "lucide-react";
+import { formatLiquidationCode } from "@/lib/liquidation-number";
 
 export interface RecipientItem {
   id: string;
@@ -50,6 +51,9 @@ export interface NotifyHospitalModalProps {
   }) => Promise<void>;
   liquidation: {
     id: number;
+    liquidationCode?: string;
+    rc?: { idLiquidacion?: number | null; fecha?: Date | string | null } | null;
+    periodAnio?: number | null;
     mesCarga?: string | null;
     status: string;
     clientName?: string;
@@ -139,7 +143,7 @@ export function NotifyHospitalModal({
 
     // 2. Build default subject
     const periodStr = liquidation.mesCarga?.trim() || "Período Actual";
-    const liqIdStr = `LIQ-${String(liquidation.id).padStart(4, "0")}`;
+    const liqIdStr = liquidation.liquidationCode || formatLiquidationCode(liquidation);
     const clientStr = liquidation.clientName || "Obra Social";
 
     if (isRectification) {
@@ -309,7 +313,7 @@ Unidad Ejecutora Provincial`
                   Liquidación
                 </span>
                 <p className="font-mono font-bold text-foreground text-xs">
-                  LIQ-{String(liquidation.id).padStart(4, "0")}
+                  {liquidation.liquidationCode || formatLiquidationCode(liquidation)}
                 </p>
               </div>
 

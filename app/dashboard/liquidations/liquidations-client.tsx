@@ -23,6 +23,7 @@ import { Calculator, Receipt, Eye, CheckCircle2, RefreshCw, AlertCircle, UploadC
 import { LiquidationsTable } from "@/components/liquidations-table";
 import { NotifyHospitalModal } from "@/components/notify-hospital-modal";
 import { ResumenLiquidacionesButton } from "@/components/resumen-liquidaciones-button";
+import { formatLiquidationCode, formatRcLiquidationCode } from "@/lib/liquidation-number";
 
 interface LiquidationsClientPageProps {
   initialData: {
@@ -170,6 +171,7 @@ export default function LiquidationsClientPage({
     );
     setSelectedNotifyLiq({
       id: targetLiq.id,
+      liquidationCode: formatLiquidationCode(targetLiq),
       mesCarga: targetLiq.mesCarga,
       status: targetLiq.status,
       clientName: targetLiq.rc?.cliente?.nombre,
@@ -305,8 +307,9 @@ export default function LiquidationsClientPage({
           l.id === liqId ? { ...l, createdByName: nextName } : l
         ),
       }));
+      const targetLiq = data.liquidations.find((l) => l.id === liqId);
       setSuccessMsg(
-        `Te asignaste la liquidación LIQ-${String(liqId).padStart(4, "0")} correctamente.`
+        `Te asignaste la liquidación ${formatLiquidationCode(targetLiq ?? { id: liqId })} correctamente.`
       );
     } catch (err: any) {
       setErrorMsg(err?.message || "Error al asignarse la liquidación.");
@@ -331,8 +334,9 @@ export default function LiquidationsClientPage({
           l.id === liqId ? { ...l, createdByName: null } : l
         ),
       }));
+      const targetLiq = data.liquidations.find((l) => l.id === liqId);
       setSuccessMsg(
-        `Desasignaste la liquidación LIQ-${String(liqId).padStart(4, "0")}. Quedó libre para otro operador.`
+        `Desasignaste la liquidación ${formatLiquidationCode(targetLiq ?? { id: liqId })}. Quedó libre para otro operador.`
       );
     } catch (err: any) {
       setErrorMsg(err?.message || "Error al desasignar la liquidación.");
@@ -411,15 +415,17 @@ export default function LiquidationsClientPage({
         return;
       }
 
+      const targetLiq = data.liquidations.find((l) => l.id === id);
+      const liqCodeLabel = formatLiquidationCode(targetLiq ?? { id });
       if ((res.addedCount || 0) > 0) {
         setSuccessMsg(
-          `Liquidación LIQ-${String(id).padStart(4, "0")} sincronizada: se incorporaron ${res.addedCount} ${
+          `Liquidación ${liqCodeLabel} sincronizada: se incorporaron ${res.addedCount} ${
             res.addedCount === 1 ? "factura de compra" : "facturas de compra"
           } desde el ERP.`
         );
       } else {
         setSuccessMsg(
-          `Liquidación LIQ-${String(id).padStart(4, "0")}: todas las facturas del ERP (${res.totalResolvedCount || 0}) ya estaban cargadas.`
+          `Liquidación ${liqCodeLabel}: todas las facturas del ERP (${res.totalResolvedCount || 0}) ya estaban cargadas.`
         );
       }
 
@@ -564,7 +570,7 @@ export default function LiquidationsClientPage({
           <CardContent>
             <div className={cn("space-y-4", isLoading && "opacity-50 pointer-events-none transition-opacity duration-200")}>
               <SearchBar
-                placeholder="Buscar por Obra Social o número de recibo..."
+                placeholder="Buscar por Obra Social, N° de recibo o N° de liquidación (ej. LIQ-15/26)..."
                 value={pendingSearchQuery}
                 onChange={setPendingSearchQuery}
                 onSubmit={handlePendingSearchSubmit}
@@ -578,29 +584,60 @@ export default function LiquidationsClientPage({
               ) : (
                 paginatedPendingRcs.map((rc) => {
                   const isThisCalculating = calculatingRcId === rc.id;
+                  const rcLiqCode = formatRcLiquidationCode(rc);
+                  const hasIdLiquidacion = rcLiqCode !== null;
                   return (
-                    <div key={rc.id} className="flex flex-col gap-4 rounded-xl border border-emerald-500/20 bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
+                    <div
+                      key={rc.id}
+                      className={cn(
+                        "flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between",
+                        hasIdLiquidacion ? "border-emerald-500/20" : "border-amber-500/35 bg-amber-500/[0.03]"
+                      )}
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-3xs font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
                             {rc.type}
                           </span>
                           <code className="text-xs font-mono font-bold text-foreground">{rc.puntoVenta}-{rc.numero}</code>
-                          <span className="text-xs text-muted-foreground">| Obra Social: <strong className="text-foreground">{rc.cliente.nombre}</strong></span>
+                          {hasIdLiquidacion ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-blue-500/10 px-2 py-0.5 text-3xs font-mono font-extrabold text-blue-700 dark:text-blue-300 border border-blue-500/25">
+                              {rcLiqCode}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-3xs font-bold text-amber-700 dark:text-amber-300 border border-amber-500/35">
+                              <AlertCircle className="h-3 w-3 shrink-0" />
+                              Sin N° Liq. en Cbtes
+                            </span>
+                          )}
+                          <span className="text-xs text-muted-foreground break-words">| Obra Social: <strong className="text-foreground">{rc.cliente.nombre}</strong></span>
                         </div>
                         <p className="text-2xs text-muted-foreground">
                           Fecha: {new Date(rc.fecha).toLocaleDateString("es-AR")} &bull; Importe Cobrado: <strong className="text-foreground">{formatCurrency(rc.importe)}</strong>
                         </p>
-                        <div className="text-[10px] text-muted-foreground">
+                        <div className="text-[10px] text-muted-foreground break-words">
                           Cancela Facturas: {rc.appliedAsRc.map((app: any) => `${app.fc.puntoVenta}-${app.fc.numero} (${formatCurrency(app.importe)})`).join(", ")}
                         </div>
+                        {!hasIdLiquidacion && (
+                          <div className="flex items-start gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                            <span className="leading-snug break-words">
+                              Falta cargar el campo <code className="font-mono font-bold">IdLiquidacion</code> en el comprobante desde el ERP. Cárguelo en <code className="font-mono font-semibold">Cbtes</code> para habilitar la creación de la liquidación.
+                            </span>
+                          </div>
+                        )}
                       </div>
                       
                       <Button
                         onClick={() => handleRunCalculate(rc.id)}
-                        disabled={calculatingRcId !== null}
+                        disabled={calculatingRcId !== null || !hasIdLiquidacion}
+                        title={
+                          hasIdLiquidacion
+                            ? `Generar liquidación ${rcLiqCode}`
+                            : "Bloqueado: debe cargar IdLiquidacion en Cbtes (ERP) antes de crear esta liquidación"
+                        }
                         size="sm"
-                        className="bg-emerald-600 hover:bg-emerald-500 text-zinc-950 font-semibold gap-1 h-9 transition-all cursor-pointer disabled:opacity-50"
+                        className="bg-emerald-600 hover:bg-emerald-500 text-zinc-950 font-semibold gap-1 h-9 shrink-0 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-auto"
                       >
                         {isThisCalculating ? (
                           <>

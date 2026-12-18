@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { isUserAdmin, isUserHospital, isUserUepOperator } from "@/lib/constants";
 import { resolveUserEmpresaId } from "@/lib/hospital-resolver";
 import { cleanCuit, formatCuit } from "@/lib/hospital-mapping";
+import { formatLiquidationCode } from "@/lib/liquidation-number";
 import type {
   ResumenLiquidacionRow,
   ResumenLiquidacionesPayload,
@@ -276,7 +277,11 @@ export async function fetchResumenLiquidacionesExportAction(filters?: {
       const fcUepFallback = allFcs.length > 0 ? allFcs.join(", ") : "-";
       const mesCarga =
         (liq.mesCarga && liq.mesCarga.trim()) || formatPeriod(liq.periodMes, liq.periodAnio);
-      const nroLiq = `LIQ-${String(liq.id).padStart(4, "0")}`;
+      const nroLiq = formatLiquidationCode({
+        id: liq.id,
+        rc: liq.rc,
+        periodAnio: liq.periodAnio,
+      });
 
       for (const det of liq.details) {
         const rawDetCuit = cleanCuit(det.cuit);

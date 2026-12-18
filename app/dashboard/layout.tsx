@@ -76,6 +76,7 @@ export default async function DashboardLayout({
             sisperStatus={activePeriod.sisperStatus}
             sisperStatusMessage={activePeriod.statusMessage}
             canManageSisper={isAdmin}
+            showActivePeriod={!isHospital}
             initialNotifications={initialNotifications}
             showNotifications={showNotifications}
           />

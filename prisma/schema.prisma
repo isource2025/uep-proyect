@@ -141,6 +141,7 @@ model Cbte {
   clienteId      Int           @map("IdCliente")
   cliente        Cliente       @relation(fields: [clienteId], references: [id])
   hospitalCode   String?       @map("domicilio")
+  idLiquidacion  Int?          @map("IdLiquidacion")
   
   appliedAsRc    CbteAplica[]  @relation("rcRelation")
   appliedAsFc    CbteAplica[]  @relation("fcRelation")
@@ -280,6 +281,9 @@ model LiquidacionDetalle {
   ga                       Decimal     @default(0) @db.Decimal(15, 2)
   ajusteRecupero           Decimal     @default(0) @db.Decimal(15, 2)
   netoAPagar               Decimal     @default(0) @db.Decimal(15, 2)
+
+  distribucionFinalizadaAt    DateTime?
+  distribucionFinalizadaPorId Int?
 }
 
 model Distribucion {

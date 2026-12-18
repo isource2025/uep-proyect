@@ -32,6 +32,7 @@ interface DashboardHeaderProps {
   sisperStatus?: SisperPeriodStatus;
   sisperStatusMessage?: string;
   canManageSisper?: boolean;
+  showActivePeriod?: boolean;
   initialNotifications?: InAppNotificationItem[];
   showNotifications?: boolean;
 }
@@ -42,6 +43,7 @@ export function DashboardHeader({
   sisperStatus = "current",
   sisperStatusMessage = "Nómina SISPER vigente para el período en curso.",
   canManageSisper = false,
+  showActivePeriod = true,
   initialNotifications = [],
   showNotifications = true,
 }: DashboardHeaderProps) {
@@ -113,7 +115,8 @@ export function DashboardHeader({
           <PanelLeft className={`h-4.5 w-4.5 transition-transform duration-200 ${isDesktopCollapsed ? "rotate-180 text-emerald-500" : ""}`} />
         </Button>
 
-        {/* Current Active Period Widget (Verde = Vigente | Anaranjado = Período anterior | Rojo = Vencido) */}
+        {/* Current Active Period Widget (solo operadores UEP; oculto para Hospitales) */}
+        {showActivePeriod && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -212,6 +215,7 @@ export function DashboardHeader({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
       </div>
 
       {/* Right side: User Actions & Theme Toggle */}

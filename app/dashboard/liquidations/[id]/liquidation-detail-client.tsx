@@ -2,6 +2,7 @@
 
 import { useState, useRef, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { formatLiquidationCode } from "@/lib/liquidation-number";
 import {
   Building2,
   Calculator,
@@ -52,7 +53,7 @@ import {
 } from "@/components/ui/dialog";
 import { getLiquidationStatusConfig, getLiquidationStatusBadge, isUserAdmin, isUserHospital, isUserReadOnlyAuditor } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { updateLiquidationDetails, updateLiquidationObservaciones, updateLiquidationExpediente, updateLiquidationNormaLegal, uploadDebitsFile, deleteDebitsFile, deleteDebitAttachment, notifyHospital, saveLiquidacionPersonalDistributions, searchAgentsForLiquidationAction, syncLiquidationComprasFromErp, assignLiquidationToSelfAction, unassignLiquidationSelfAction } from "../actions";
+import { updateLiquidationDetails, updateLiquidationObservaciones, updateLiquidationExpediente, updateLiquidationNormaLegal, uploadDebitsFile, deleteDebitsFile, deleteDebitAttachment, notifyHospital, saveLiquidacionPersonalDistributions, finalizeHospitalDistributionAction, searchAgentsForLiquidationAction, syncLiquidationComprasFromErp, assignLiquidationToSelfAction, unassignLiquidationSelfAction } from "../actions";
 import { NotifyHospitalModal } from "@/components/notify-hospital-modal";
 import { NormaLegalModal } from "@/components/norma-legal-modal";
 import { NotificationAuditModal } from "@/components/notification-audit-modal";
@@ -252,7 +253,20 @@ export default function LiquidationDetailClient({
   const isDistributed = liq.status === "DISTRIBUIDA" || liq.status === "DISTRIBUIDO";
   const wasNotifiedBefore = liq.status !== "PENDIENTE";
   const isClosed = liq.status === "CERRADA" || liq.status === "CERRADO";
+  const isHospitalFinalized = Boolean(
+    isHospitalUser &&
+      (liq.details || []).length > 0 &&
+      (liq.details || []).every((d: any) => Boolean(d.distribucionFinalizadaAt))
+  );
+  const hospitalFinalizedAt = isHospitalFinalized
+    ? (liq.details || []).find((d: any) => d.distribucionFinalizadaAt)?.distribucionFinalizadaAt
+    : null;
+  const isAgentEditingLocked = isHospitalFinalized || isDistributed || isClosed;
+  const effectiveDisplayStatus =
+    isHospitalUser && isHospitalFinalized && !isClosed ? "DISTRIBUIDA" : liq.status;
   const isLockedForLiquidationEdits = isHospitalUser || isReadOnlyAuditorOnly || (!isAdmin && wasNotifiedBefore) || isClosed || isDistributed;
+  const [finalizingHospital, setFinalizingHospital] = useState(false);
+  const [isFinalizeModalOpen, setIsFinalizeModalOpen] = useState(false);
 
   const mapDetailToEditable = (d: any) => {
     const totalFact = Math.max(0, Number(d.totalFacturado || 0));
@@ -1021,12 +1035,78 @@ export default function LiquidationDetailClient({
         return;
       }
 
-      setSuccessMsg("Distribución de personal guardada en LiquidacionPersonal exitosamente.");
+      setSuccessMsg("Distribución de personal guardada correctamente (borrador en curso).");
       router.refresh();
     } catch (e: any) {
       setErrorMsg("Error al guardar la distribución individual de agentes.");
     } finally {
       setSavingAgents(false);
+    }
+  };
+
+  const handleConfirmFinalizeHospitalDistribution = async () => {
+    setFinalizingHospital(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const invalidExclusivity = agentDistRows.find(
+      (r) => Number(r.honorarios || 0) > 0 && Number(r.sobreasignaciones || 0) > 0
+    );
+
+    if (invalidExclusivity) {
+      setErrorMsg(
+        `Regla de exclusividad: El profesional ${invalidExclusivity.nombre} no puede percibir Honorarios y Sobreasignación simultáneamente.`
+      );
+      setIsFinalizeModalOpen(false);
+      setFinalizingHospital(false);
+      return;
+    }
+
+    if (balanceRestante < 0) {
+      setErrorMsg("El total asignado a personal supera el Neto a Distribuir disponible.");
+      setIsFinalizeModalOpen(false);
+      setFinalizingHospital(false);
+      return;
+    }
+
+    try {
+      const distPayload = agentDistRows.map((r) => ({
+        idAgente: r.agentId,
+        honorarios: Number(r.honorarios || 0),
+        sobreasignacion: Number(r.sobreasignaciones || 0),
+      }));
+
+      const res = await finalizeHospitalDistributionAction(
+        liq.id,
+        distPayload,
+        isHospitalUser && targetHospitalId ? Number(targetHospitalId) : undefined
+      );
+
+      if (res.error) {
+        setErrorMsg(res.error);
+        setIsFinalizeModalOpen(false);
+        return;
+      }
+
+      const finAt = res.finalizedAt || new Date().toISOString();
+      setLiq((prev: any) => ({
+        ...prev,
+        status: res.newStatus || prev.status,
+        details: (prev.details || []).map((d: any) => ({
+          ...d,
+          distribucionFinalizadaAt: finAt,
+        })),
+      }));
+      setIsFinalizeModalOpen(false);
+      setSuccessMsg(
+        "Distribución finalizada correctamente. La liquidación pasó a estado DISTRIBUIDO para su establecimiento."
+      );
+      router.refresh();
+    } catch {
+      setErrorMsg("Error al finalizar la distribución del establecimiento.");
+      setIsFinalizeModalOpen(false);
+    } finally {
+      setFinalizingHospital(false);
     }
   };
 
@@ -1043,7 +1123,7 @@ export default function LiquidationDetailClient({
       }
       const nextName = res.createdByName || currentOperatorName;
       setLiq((prev: any) => ({ ...prev, createdByName: nextName }));
-      setSuccessMsg(`Te asignaste la liquidación LIQ-${String(liq.id).padStart(4, "0")} correctamente.`);
+      setSuccessMsg(`Te asignaste la liquidación ${formatLiquidationCode(liq)} correctamente.`);
       router.refresh();
     } catch (e: any) {
       setErrorMsg(e?.message || "Error al asignar la liquidación.");
@@ -1064,7 +1144,7 @@ export default function LiquidationDetailClient({
         return;
       }
       setLiq((prev: any) => ({ ...prev, createdByName: null }));
-      setSuccessMsg(`Desasignaste la liquidación LIQ-${String(liq.id).padStart(4, "0")}. Quedó libre para otro operador.`);
+      setSuccessMsg(`Desasignaste la liquidación ${formatLiquidationCode(liq)}. Quedó libre para otro operador.`);
       router.refresh();
     } catch (e: any) {
       setErrorMsg(e?.message || "Error al desasignar la liquidación.");
@@ -1483,7 +1563,7 @@ export default function LiquidationDetailClient({
             <h2 className="text-lg sm:text-xl font-extrabold text-foreground flex items-center gap-2">
               <Calculator className="h-5 w-5 text-emerald-500 shrink-0" />
               <span className="break-words">
-                Planilla de Liquidación y Débitos (LIQ-{String(liq.id).padStart(4, "0")})
+                Planilla de Liquidación y Débitos ({formatLiquidationCode(liq)})
               </span>
             </h2>
             <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
@@ -1645,8 +1725,8 @@ export default function LiquidationDetailClient({
             <span className="hidden md:inline">Reporte Pendiente</span>
           </Button>
 
-          {/* BOTÓN DESCARGAR REPORTE DISTRIBUIDO (SOLO CUANDO ESTÁ DISTRIBUIDA; para Hospitales se genera filtrado a su efector) */}
-          {isDistributed && (
+          {/* BOTÓN DESCARGAR REPORTE DISTRIBUIDO (SOLO CUANDO ESTÁ DISTRIBUIDA O FINALIZADA POR EL HOSPITAL) */}
+          {(isDistributed || isHospitalFinalized) && (
             <Button
               variant="outline"
               onClick={handleTriggerDistributedDownload}
@@ -1732,10 +1812,10 @@ export default function LiquidationDetailClient({
           <span
             className={cn(
               "text-2xs font-extrabold px-2.5 py-1 rounded-full uppercase tracking-wider border",
-              getLiquidationStatusBadge(liq.status)
+              getLiquidationStatusBadge(effectiveDisplayStatus)
             )}
           >
-            {getLiquidationStatusConfig(liq.status).label}
+            {getLiquidationStatusConfig(effectiveDisplayStatus).label}
           </span>
         </div>
       </div>
@@ -1750,13 +1830,27 @@ export default function LiquidationDetailClient({
         </div>
       )}
 
-      {isDistributed && (
+      {(isDistributed || isHospitalFinalized) && (
         <div className="rounded-lg border border-teal-500/30 bg-teal-500/10 p-3.5 text-xs text-teal-800 dark:text-teal-200 flex items-start gap-2.5 shadow-xs animate-fade-in">
           <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold">Liquidación Distribuida</p>
+            <p className="font-bold">
+              {isHospitalUser ? "Distribución Finalizada (DISTRIBUIDO)" : "Liquidación Distribuida"}
+            </p>
             <p className="text-3xs text-muted-foreground mt-0.5 leading-relaxed">
-              Esta liquidación ya ha sido distribuida por los establecimientos de salud. No admite modificaciones ni nuevas notificaciones.
+              {isHospitalUser
+                ? `Su establecimiento finalizó la distribución de fondos${
+                    hospitalFinalizedAt
+                      ? ` el ${new Date(hospitalFinalizedAt).toLocaleString("es-AR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}`
+                      : ""
+                  }. Ya puede descargar su Reporte Distribuido desde la cabecera.`
+                : "Esta liquidación ya ha sido distribuida por los establecimientos de salud. No admite modificaciones ni nuevas notificaciones."}
             </p>
           </div>
         </div>
@@ -1815,7 +1909,7 @@ export default function LiquidationDetailClient({
             <div>
               <span className="text-[10px] text-muted-foreground uppercase font-bold">Liquidación N°</span>
               <p className="font-mono font-bold text-foreground text-sm">
-                LIQ-{String(liq.id).padStart(4, "0")}
+                {formatLiquidationCode(liq)}
               </p>
             </div>
             <div>
@@ -2364,7 +2458,7 @@ export default function LiquidationDetailClient({
               </div>
             )}
 
-            {(liq.details || []).length > 0 && (
+            {!isHospitalUser && (liq.details || []).length > 0 && (
               <SearchBar
                 placeholder="Buscar por hospital, CUIT, período o FC..."
                 value={searchQuery}
@@ -2941,15 +3035,15 @@ export default function LiquidationDetailClient({
               </div>
             </div>
 
-            {/* SELECCIÓN Y AGREGADO DE AGENTES MEDIANTE MODAL (SOLO HOSPITAL) */}
-            {isHospitalUser && (
+            {/* SELECCIÓN Y AGREGADO DE AGENTES MEDIANTE MODAL (SOLO HOSPITAL MIENTRAS ESTÉ ABIERTA) */}
+            {isHospitalUser && !isAgentEditingLocked && (
               <>
                 <div
                   className={cn(
                     "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 rounded-lg border",
-                    agentsPeriodOrigin === "current" && "bg-muted/40 border-border",
-                    agentsPeriodOrigin === "previous" && "bg-amber-500/10 border-amber-500/35",
-                    !canLoadFromSisper && "bg-rose-500/10 border-rose-500/35"
+                    canLoadFromSisper
+                      ? "bg-muted/40 border-border"
+                      : "bg-rose-500/10 border-rose-500/35"
                   )}
                 >
                   <div className="text-xs flex flex-col gap-1 min-w-0">
@@ -2957,27 +3051,14 @@ export default function LiquidationDetailClient({
                       <span
                         className={cn(
                           "inline-flex h-2 w-2 rounded-full shrink-0",
-                          agentsPeriodOrigin === "current" && "bg-emerald-500",
-                          agentsPeriodOrigin === "previous" && "bg-amber-500",
-                          !canLoadFromSisper && "bg-rose-500"
+                          canLoadFromSisper ? "bg-emerald-500" : "bg-rose-500"
                         )}
                       />
                       <span className="break-words text-foreground font-medium">
                         {canLoadFromSisper
-                          ? "Padrón general SISPER habilitado — buscá agentes activos o usá Carga Masiva."
+                          ? "Buscá agentes activos de tu establecimiento o usá Carga Masiva para asignar la distribución."
                           : "Carga de personal bloqueada: nómina SISPER desactualizada."}
                       </span>
-                      {agentsPeriodOrigin === "current" && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                          Nómina vigente{sisperPeriodLabel ? ` · ${sisperPeriodLabel}` : ""}
-                        </span>
-                      )}
-                      {agentsPeriodOrigin === "previous" && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/40">
-                          <AlertTriangle className="h-3 w-3 shrink-0" />
-                          Período anterior{sisperPeriodLabel ? ` · ${sisperPeriodLabel}` : ""} (1 mes de gracia)
-                        </span>
-                      )}
                       {!canLoadFromSisper && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/20 text-rose-800 dark:text-rose-200 border border-rose-500/40">
                           <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -2987,15 +3068,8 @@ export default function LiquidationDetailClient({
                         </span>
                       )}
                     </div>
-                    {agentsPeriodOrigin !== "current" && sisperStatusMessage && (
-                      <p
-                        className={cn(
-                          "text-[11px] pl-4 break-words leading-snug",
-                          agentsPeriodOrigin === "previous"
-                            ? "text-amber-800 dark:text-amber-300"
-                            : "text-rose-700 dark:text-rose-300"
-                        )}
-                      >
+                    {!canLoadFromSisper && sisperStatusMessage && (
+                      <p className="text-[11px] pl-4 break-words leading-snug text-rose-700 dark:text-rose-300">
                         {sisperStatusMessage}
                       </p>
                     )}
@@ -3444,12 +3518,12 @@ export default function LiquidationDetailClient({
                           )}
                         </div>
 
-                        {isHospitalUser && (
+                        {isHospitalUser && !isAgentEditingLocked && (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
-                            disabled={savingAgents}
+                            disabled={savingAgents || finalizingHospital}
                             onClick={() => handleRemoveAgent(agent.agentId)}
                             className="h-8 w-8 p-0 text-muted-foreground hover:text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
                             title="Quitar de la lista de distribución"
@@ -3464,12 +3538,12 @@ export default function LiquidationDetailClient({
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
                             Honorarios ($)
                           </label>
-                          {isHospitalUser ? (
+                          {isHospitalUser && !isAgentEditingLocked ? (
                             <Input
                               type="number"
                               step="0.01"
                               min="0"
-                              disabled={savingAgents}
+                              disabled={savingAgents || finalizingHospital}
                               value={getInputDisplayValue(agent.honorarios)}
                               onChange={(e) =>
                                 handleAgentInputChange(agent.agentId, "honorarios", e.target.value)
@@ -3488,12 +3562,12 @@ export default function LiquidationDetailClient({
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                             Sobreasignación ($)
                           </label>
-                          {isHospitalUser ? (
+                          {isHospitalUser && !isAgentEditingLocked ? (
                             <Input
                               type="number"
                               step="0.01"
                               min="0"
-                              disabled={savingAgents}
+                              disabled={savingAgents || finalizingHospital}
                               value={getInputDisplayValue(agent.sobreasignaciones)}
                               onChange={(e) =>
                                 handleAgentInputChange(agent.agentId, "sobreasignaciones", e.target.value)
@@ -3534,7 +3608,7 @@ export default function LiquidationDetailClient({
                     <TableHead className="font-semibold text-3xs uppercase text-right min-w-[130px]">HONORARIOS ($)</TableHead>
                     <TableHead className="font-semibold text-3xs uppercase text-right min-w-[130px]">SOBREASIGNACIÓN ($)</TableHead>
                     <TableHead className="font-semibold text-3xs uppercase text-right whitespace-nowrap">TOTAL AGENTE</TableHead>
-                    {isHospitalUser && (
+                    {isHospitalUser && !isAgentEditingLocked && (
                       <TableHead className="font-semibold text-3xs uppercase text-center w-12">QUITAR</TableHead>
                     )}
                   </TableRow>
@@ -3542,11 +3616,13 @@ export default function LiquidationDetailClient({
                 <TableBody>
                   {filteredAgentRows.length === 0 ? (
                     <TableRow className="border-border">
-                      <TableCell colSpan={isHospitalUser ? 5 : 4} className="text-center text-muted-foreground text-xs py-8">
+                      <TableCell colSpan={isHospitalUser && !isAgentEditingLocked ? 5 : 4} className="text-center text-muted-foreground text-xs py-8">
                         {agentSearchQuery.trim()
                           ? "No se encontraron agentes que coincidan con la búsqueda."
+                          : isHospitalUser && !isAgentEditingLocked
+                          ? "La lista de distribución está vacía. Seleccione arriba los agentes para asignarles Honorarios o Sobreasignación, o finalice directamente si el 100% queda en Gastos."
                           : isHospitalUser
-                          ? "La lista de distribución está vacía. Seleccione arriba los agentes del período para añadirlos uno por uno."
+                          ? "Distribución finalizada sin asignaciones individuales de personal (100% destinado a Gastos Disponible)."
                           : "Aún no se han registrado distribuciones de agentes por parte de los establecimientos de salud para esta liquidación."}
                       </TableCell>
                     </TableRow>
@@ -3574,12 +3650,12 @@ export default function LiquidationDetailClient({
 
                           {/* HONORARIOS INDIVIDUALES */}
                           <TableCell className="text-right px-1 py-1">
-                            {isHospitalUser ? (
+                            {isHospitalUser && !isAgentEditingLocked ? (
                               <Input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                disabled={savingAgents}
+                                disabled={savingAgents || finalizingHospital}
                                 value={getInputDisplayValue(agent.honorarios)}
                                 onChange={(e) =>
                                   handleAgentInputChange(agent.agentId, "honorarios", e.target.value)
@@ -3595,12 +3671,12 @@ export default function LiquidationDetailClient({
 
                           {/* SOBREASIGNACION INDIVIDUAL */}
                           <TableCell className="text-right px-1 py-1">
-                            {isHospitalUser ? (
+                            {isHospitalUser && !isAgentEditingLocked ? (
                               <Input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                disabled={savingAgents}
+                                disabled={savingAgents || finalizingHospital}
                                 value={getInputDisplayValue(agent.sobreasignaciones)}
                                 onChange={(e) =>
                                   handleAgentInputChange(agent.agentId, "sobreasignaciones", e.target.value)
@@ -3619,14 +3695,14 @@ export default function LiquidationDetailClient({
                             {formatCurrency(totalAgente)}
                           </TableCell>
 
-                          {/* QUITAR AGENTE (SOLO HOSPITAL) */}
-                          {isHospitalUser && (
+                          {/* QUITAR AGENTE (SOLO HOSPITAL MIENTRAS ESTÉ ABIERTA) */}
+                          {isHospitalUser && !isAgentEditingLocked && (
                             <TableCell className="text-center px-1 py-1">
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                disabled={savingAgents}
+                                disabled={savingAgents || finalizingHospital}
                                 onClick={() => handleRemoveAgent(agent.agentId)}
                                 className="h-7 w-7 p-0 text-muted-foreground hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
                                 title="Quitar de la lista de distribución"
@@ -3673,25 +3749,54 @@ export default function LiquidationDetailClient({
           )}
         </Button>
 
-        {isHospitalUser && (
-          <Button
-            type="button"
-            onClick={handleSaveAgentsDistribution}
-            disabled={savingAgents || balanceRestante < 0 || goingBack}
-            className="w-full sm:w-auto bg-teal-600 hover:bg-teal-500 text-zinc-950 font-bold gap-1.5 px-6 h-9 cursor-pointer text-xs"
-          >
-            {savingAgents ? (
-              <>
-                <RefreshCw className="h-4 w-4 animate-spin" />
-                Guardando Personal...
-              </>
-            ) : (
-              <>
-                <Save className="h-4 w-4" />
-                Guardar Personal
-              </>
-            )}
-          </Button>
+        {isHospitalUser && !isAgentEditingLocked && (
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleSaveAgentsDistribution}
+              disabled={savingAgents || finalizingHospital || balanceRestante < 0 || goingBack}
+              className="w-full sm:w-auto border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 font-bold gap-1.5 px-5 h-9 cursor-pointer text-xs"
+            >
+              {savingAgents ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  Guardando Personal...
+                </>
+              ) : (
+                <>
+                  <Save className="h-4 w-4" />
+                  Guardar Personal
+                </>
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              onClick={() => setIsFinalizeModalOpen(true)}
+              disabled={savingAgents || finalizingHospital || balanceRestante < 0 || goingBack}
+              className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 px-5 h-9 cursor-pointer text-xs shadow-xs"
+            >
+              {finalizingHospital ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  Finalizando...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Finalizar Distribución
+                </>
+              )}
+            </Button>
+          </div>
+        )}
+
+        {isHospitalUser && isHospitalFinalized && (
+          <span className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-500/35 bg-teal-500/10 px-4 h-9 text-xs font-bold text-teal-700 dark:text-teal-300 w-full sm:w-auto">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            Distribución Finalizada (DISTRIBUIDO)
+          </span>
         )}
 
         {!isLockedForLiquidationEdits && (
@@ -3723,6 +3828,7 @@ export default function LiquidationDetailClient({
         onConfirm={handleConfirmNotification}
         liquidation={{
           id: liq.id,
+          liquidationCode: formatLiquidationCode(liq),
           mesCarga: mesCarga || liq.mesCarga,
           status: liq.status,
           clientName: liq.rc?.cliente?.nombre,
@@ -3738,7 +3844,7 @@ export default function LiquidationDetailClient({
         onConfirm={handleConfirmNormaLegalModal}
         initialNormaLegal={normaLegal || liq.normaLegal}
         liquidationId={liq.id}
-        liquidationCode={`LIQ-${String(liq.id).padStart(4, "0")}`}
+        liquidationCode={formatLiquidationCode(liq)}
       />
 
       {!isHospitalUser && (
@@ -3746,7 +3852,7 @@ export default function LiquidationDetailClient({
           isOpen={isNotificationAuditModalOpen}
           onClose={() => setIsNotificationAuditModalOpen(false)}
           liquidationId={liq.id}
-          liquidationCode={`LIQ-${String(liq.id).padStart(4, "0")}`}
+          liquidationCode={formatLiquidationCode(liq)}
           clientName={liq.rc?.cliente?.nombre}
           initialHistory={notificationHistory}
         />
@@ -3778,6 +3884,93 @@ export default function LiquidationDetailClient({
         </>
       )}
 
+      {/* MODAL DE CONFIRMACIÓN: FINALIZAR DISTRIBUCIÓN DEL HOSPITAL */}
+      {isHospitalUser && (
+        <Dialog open={isFinalizeModalOpen} onOpenChange={setIsFinalizeModalOpen}>
+          <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-xl border-border bg-card p-5 sm:p-6">
+            <DialogHeader className="space-y-1.5 text-left">
+              <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold text-foreground">
+                <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
+                <span>Finalizar Distribución</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
+                Confirmá el resumen final para <strong>{formatLiquidationCode(liq)}</strong>. El saldo no asignado a personal quedará registrado automáticamente en <strong>Gastos Disponible</strong>.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-2.5 py-2 text-xs">
+              <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Neto a Distribuir:</span>
+                  <span className="font-mono font-bold text-foreground">
+                    {formatCurrency(currentHospitalNeto)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-teal-700 dark:text-teal-300">Honorarios Médicos:</span>
+                  <span className="font-mono font-semibold text-teal-700 dark:text-teal-300">
+                    {formatCurrency(liveTotalHonorarios)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-indigo-700 dark:text-indigo-300">Sobreasignaciones:</span>
+                  <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-300">
+                    {formatCurrency(liveTotalSobreasignaciones)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/70">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    Gastos Disponible (remanente):
+                  </span>
+                  <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                    {formatCurrency(liveTotalGastos)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+                <p className="leading-snug break-words">
+                  Al confirmar, la liquidación cambiará a estado <strong>DISTRIBUIDO</strong> para su establecimiento y los montos quedarán bloqueados para edición.
+                </p>
+              </div>
+            </div>
+
+            <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsFinalizeModalOpen(false)}
+                disabled={finalizingHospital}
+                className="w-full sm:w-auto cursor-pointer"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleConfirmFinalizeHospitalDistribution}
+                disabled={finalizingHospital || balanceRestante < 0}
+                className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 cursor-pointer"
+              >
+                {finalizingHospital ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    Finalizando...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    Confirmar y Finalizar
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
       {/* MODAL LISTA DE COMPROBANTES DE DÉBITOS */}
       <Dialog open={isAttachmentsModalOpen} onOpenChange={setIsAttachmentsModalOpen}>
         <DialogContent className="max-w-md w-full bg-card border-border">
@@ -3787,7 +3980,7 @@ export default function LiquidationDetailClient({
               Comprobantes de Débitos ({attachments.length})
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Archivos respaldatorios adjuntados para la liquidación LIQ-{String(liq.id).padStart(4, "0")}
+              Archivos respaldatorios adjuntados para la liquidación {formatLiquidationCode(liq)}
             </DialogDescription>
           </DialogHeader>
 

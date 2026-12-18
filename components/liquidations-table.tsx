@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { formatLiquidationCode } from "@/lib/liquidation-number";
 import { SearchBar } from "@/components/search-bar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -414,7 +415,7 @@ export function LiquidationsTable({
                           {isEnteringCurrent && (
                             <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-500 shrink-0" />
                           )}
-                          <span>LIQ-{String(liq.id).padStart(4, "0")}</span>
+                          <span>{formatLiquidationCode(liq)}</span>
                         </div>
                         {liq.expediente && (
                           <div className="mt-1">
@@ -470,7 +471,7 @@ export function LiquidationsTable({
                                           if (isEnteringAny) return;
                                           setSelectedObs({
                                             id: liq.id,
-                                            title: `LIQ-${String(liq.id).padStart(4, "0")}`,
+                                            title: formatLiquidationCode(liq),
                                             clientName: liq.rc?.cliente?.nombre || "Obra Social",
                                             createdByName: liq.createdByName,
                                             text: liq.observaciones,
@@ -550,19 +551,39 @@ export function LiquidationsTable({
 
                       {/* Estado */}
                       <TableCell className="text-center whitespace-nowrap">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-full px-2.5 py-0.5 text-3xs font-semibold border",
-                            getLiquidationStatusBadge(liq.status)
-                          )}
-                        >
-                          {getLiquidationStatusConfig(liq.status).label}
-                        </span>
+                        {(() => {
+                          const isMyHospitalFinalized = Boolean(
+                            isHospitalUser &&
+                              (liq.details || []).length > 0 &&
+                              (liq.details || []).every((d: any) => Boolean(d.distribucionFinalizadaAt))
+                          );
+                          const effectiveStatus =
+                            isMyHospitalFinalized &&
+                            liq.status !== "CERRADA" &&
+                            liq.status !== "CERRADO"
+                              ? "DISTRIBUIDA"
+                              : liq.status;
+                          return (
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-full px-2.5 py-0.5 text-3xs font-semibold border",
+                                getLiquidationStatusBadge(effectiveStatus)
+                              )}
+                            >
+                              {getLiquidationStatusConfig(effectiveStatus).label}
+                            </span>
+                          );
+                        })()}
                       </TableCell>
 
                       {/* Acciones */}
                       <TableCell className="text-right whitespace-nowrap py-2.5" onClick={(e) => e.stopPropagation()}>
                         {(() => {
+                          const isMyHospitalFinalized = Boolean(
+                            isHospitalUser &&
+                              (liq.details || []).length > 0 &&
+                              (liq.details || []).every((d: any) => Boolean(d.distribucionFinalizadaAt))
+                          );
                           const isDistributedOrClosed =
                             liq.status === "DISTRIBUIDA" ||
                             liq.status === "DISTRIBUIDO" ||
@@ -570,7 +591,7 @@ export function LiquidationsTable({
                             liq.status === "CERRADO";
 
                           const canEdit = isHospitalUser
-                            ? !isDistributedOrClosed
+                            ? !isDistributedOrClosed && !isMyHospitalFinalized
                             : isAdmin
                             ? !isDistributedOrClosed
                             : liq.status === "PENDIENTE";
@@ -589,45 +610,50 @@ export function LiquidationsTable({
                                   name: string;
                                   netoAPagar: number;
                                   distributed: number;
+                                  totalRows: number;
+                                  finalizedRows: number;
                                 }>();
+                                const cuitToMapKey = new Map<string, string>();
+                                const provIdToMapKey = new Map<number, string>();
 
                                 for (const d of details) {
                                   const hid = d.hospitalId || d.compra?.hospitalId;
+                                  const detCuit = cleanCuit(d.cuit || d.hospital?.cuit || d.compra?.hospital?.cuit);
                                   const name = d.prestadorNombre || d.hospital?.nombre || `Hospital #${hid || '?'}`;
-                                  const key = hid ? `id-${hid}` : `name-${name}`;
+                                  const key = detCuit ? `cuit-${detCuit}` : hid ? `id-${hid}` : `name-${name}`;
                                   
                                   const existing = hospitalMap.get(key) || {
                                     id: hid,
                                     name,
                                     netoAPagar: 0,
                                     distributed: 0,
+                                    totalRows: 0,
+                                    finalizedRows: 0,
                                   };
                                   existing.netoAPagar = round2(existing.netoAPagar + Number(d.netoAPagar || 0));
+                                  existing.totalRows += 1;
+                                  if (d.distribucionFinalizadaAt) {
+                                    existing.finalizedRows += 1;
+                                  }
                                   hospitalMap.set(key, existing);
+                                  if (detCuit && !cuitToMapKey.has(detCuit)) cuitToMapKey.set(detCuit, key);
+                                  if (hid && !provIdToMapKey.has(Number(hid))) provIdToMapKey.set(Number(hid), key);
                                 }
 
-                                // 1. Process personalDistributions (LiquidacionPersonal)
+                                // 1. Process personalDistributions (LiquidacionPersonal) matched strictly by CUIT first
                                 for (const p of personalDistributions) {
                                   const amount = round2(Number(p.honorarios || 0) + Number(p.sobreasignacion || 0));
                                   if (amount <= 0) continue;
 
-                                  const key = p.hospitalKey || (p.hospitalId ? `id-${p.hospitalId}` : undefined);
-                                  if (key && hospitalMap.has(key)) {
-                                    const existing = hospitalMap.get(key)!;
+                                  const pCuit = cleanCuit(p.hospitalCuit);
+                                  const matchedKey =
+                                    (pCuit ? cuitToMapKey.get(pCuit) : undefined) ||
+                                    (p.hospitalKey && hospitalMap.has(p.hospitalKey) ? p.hospitalKey : undefined) ||
+                                    (p.hospitalId ? provIdToMapKey.get(Number(p.hospitalId)) : undefined);
+
+                                  if (matchedKey && hospitalMap.has(matchedKey)) {
+                                    const existing = hospitalMap.get(matchedKey)!;
                                     existing.distributed = round2(existing.distributed + amount);
-                                  } else if (p.hospitalId) {
-                                    let matched = false;
-                                    for (const [, existing] of hospitalMap.entries()) {
-                                      if (existing.id === p.hospitalId) {
-                                        existing.distributed = round2(existing.distributed + amount);
-                                        matched = true;
-                                        break;
-                                      }
-                                    }
-                                    if (!matched && hospitalMap.size === 1) {
-                                      const existing = Array.from(hospitalMap.values())[0];
-                                      existing.distributed = round2(existing.distributed + amount);
-                                    }
                                   } else if (hospitalMap.size === 1) {
                                     const existing = Array.from(hospitalMap.values())[0];
                                     existing.distributed = round2(existing.distributed + amount);
@@ -639,8 +665,9 @@ export function LiquidationsTable({
                                   const amount = round2(Number(dist.honorarios || 0) + Number(dist.sobreasignaciones || 0) + Number(dist.gastos || 0));
                                   if (amount <= 0) continue;
                                   const hid = dist.agent?.hospitalId;
-                                  if (hid && hospitalMap.has(`id-${hid}`)) {
-                                    const existing = hospitalMap.get(`id-${hid}`)!;
+                                  const matchedKey = hid ? provIdToMapKey.get(Number(hid)) : undefined;
+                                  if (matchedKey && hospitalMap.has(matchedKey)) {
+                                    const existing = hospitalMap.get(matchedKey)!;
                                     existing.distributed = round2(existing.distributed + amount);
                                   } else if (hospitalMap.size === 1) {
                                     const existing = Array.from(hospitalMap.values())[0];
@@ -651,7 +678,9 @@ export function LiquidationsTable({
                                 const list = Array.from(hospitalMap.values()).map((h) => {
                                   const netoRounded = round2(h.netoAPagar);
                                   const distRounded = round2(h.distributed);
-                                  const isCompleted = netoRounded > 0 && distRounded >= netoRounded;
+                                  const isCompleted =
+                                    (h.totalRows > 0 && h.finalizedRows >= h.totalRows) ||
+                                    isDistributedOrClosed;
                                   const hasStarted = distRounded > 0;
                                   const remaining = Math.max(0, round2(netoRounded - distRounded));
                                   return {
@@ -682,7 +711,7 @@ export function LiquidationsTable({
                                           if (isEnteringAny) return;
                                           setSelectedHospitalProgress({
                                             id: liq.id,
-                                            title: `LIQ-${String(liq.id).padStart(4, "0")}`,
+                                            title: formatLiquidationCode(liq),
                                             clientName: liq.rc?.cliente?.nombre || "Obra Social",
                                             completed,
                                             total,
@@ -911,8 +940,8 @@ export function LiquidationsTable({
                                     <span>Descargar Reporte Pendiente</span>
                                   </DropdownMenuItem>
 
-                                  {/* Opción Descargar Reporte Distribuido (Solo en estado Distribuido) */}
-                                  {(liq.status === "DISTRIBUIDA" || liq.status === "DISTRIBUIDO" || liq.reporteDistribuidoUrl) && (
+                                  {/* Opción Descargar Reporte Distribuido (Solo en estado Distribuido o finalizado por el hospital) */}
+                                  {(liq.status === "DISTRIBUIDA" || liq.status === "DISTRIBUIDO" || liq.reporteDistribuidoUrl || isMyHospitalFinalized) && (
                                     <DropdownMenuItem
                                       onClick={() => handleTriggerDistributedDownload(liq)}
                                       disabled={downloadingReportId === liq.id}
@@ -933,7 +962,7 @@ export function LiquidationsTable({
                                       onClick={() =>
                                         setAuditTargetLiq({
                                           id: liq.id,
-                                          code: `LIQ-${String(liq.id).padStart(4, "0")}`,
+                                          code: formatLiquidationCode(liq),
                                           clientName: liq.rc?.cliente?.nombre,
                                         })
                                       }
@@ -1149,8 +1178,8 @@ export function LiquidationsTable({
                     <TableHead className="text-3xs uppercase font-semibold py-2.5 min-w-[200px]">Hospital / CAPS</TableHead>
                     <TableHead className="text-3xs uppercase font-semibold text-center w-[120px]">Estado</TableHead>
                     <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Neto Asignado</TableHead>
-                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Distribuido</TableHead>
-                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Pendiente</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Personal Asignado</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Gastos Disponible</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1169,7 +1198,7 @@ export function LiquidationsTable({
                               : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25"
                           }`}
                         >
-                          {h.isCompleted ? "Completo" : h.hasStarted ? "En Carga" : "Pendiente"}
+                          {h.isCompleted ? "Distribuido" : h.hasStarted ? "En Carga" : "Pendiente"}
                         </span>
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums whitespace-nowrap">
@@ -1178,9 +1207,7 @@ export function LiquidationsTable({
                       <TableCell className="text-right font-mono tabular-nums text-purple-600 dark:text-purple-400 whitespace-nowrap">
                         {formatCurrency(h.distributed)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                        h.remaining > 0.01 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"
-                      }`}>
+                      <TableCell className="text-right font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                         {formatCurrency(h.remaining)}
                       </TableCell>
                     </TableRow>
@@ -1211,7 +1238,7 @@ export function LiquidationsTable({
         onConfirm={handleConfirmNormaLegal}
         initialNormaLegal={normaLegalTargetLiq?.normaLegal}
         liquidationId={normaLegalTargetLiq?.id}
-        liquidationCode={normaLegalTargetLiq ? `LIQ-${String(normaLegalTargetLiq.id).padStart(4, "0")}` : ""}
+        liquidationCode={normaLegalTargetLiq ? formatLiquidationCode(normaLegalTargetLiq) : ""}
       />
 
       {!isHospitalUser && (

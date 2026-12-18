@@ -25,6 +25,12 @@ import {
   buildLiquidacionDetailInputFromCompra,
   formatCompraVoucherNumber,
 } from "@/lib/erp-compras-resolver";
+import {
+  formatLiquidationCode,
+  formatLiquidationFileSlug,
+  getValidIdLiquidacion,
+  parseLiquidationSearchTerm,
+} from "@/lib/liquidation-number";
 
 function toNum(val: any): number {
   if (val === null || val === undefined) return 0;
@@ -134,6 +140,7 @@ function sanitizeCbte(c: any) {
     ...c,
     puntoVenta: c.puntoVenta ? String(c.puntoVenta).padStart(4, "0") : "0000",
     numero: c.numero ? Number(c.numero) : 0,
+    idLiquidacion: c.idLiquidacion !== null && c.idLiquidacion !== undefined ? Number(c.idLiquidacion) : null,
     importe: toNum(c.importe),
     cliente: sanitizeCliente(c.cliente),
     appliedAsRc: c.appliedAsRc ? c.appliedAsRc.map((app: any) => ({
@@ -331,13 +338,36 @@ export async function fetchLiquidationData(
       },
     ];
 
+    // Check for "LIQ-15/26", "15/26" or "15" pattern matching Cbtes.IdLiquidacion
+    const parsedLiqTerm = parseLiquidationSearchTerm(trimmed);
+    if (parsedLiqTerm) {
+      whereClause.OR.push({
+        rc: {
+          idLiquidacion: parsedLiqTerm.num,
+          ...(parsedLiqTerm.fullYear
+            ? {
+                fecha: {
+                  gte: new Date(Date.UTC(parsedLiqTerm.fullYear, 0, 1)),
+                  lt: new Date(Date.UTC(parsedLiqTerm.fullYear + 1, 0, 1)),
+                },
+              }
+            : {}),
+        },
+      });
+    }
+
     // Check for pure number or FC string patterns
     const cleanDigits = trimmed.replace(/\D/g, "");
     const cleanNum = cleanDigits ? parseInt(cleanDigits, 10) : NaN;
 
     if (!isNaN(cleanNum)) {
-      // Direct search by Liquidacion ID, RC numero or FC-Venta numero / id
+      // Direct search by Liquidacion ID, Cbtes.IdLiquidacion, RC numero or FC-Venta numero / id
       whereClause.OR.push({ id: cleanNum });
+      whereClause.OR.push({
+        rc: {
+          idLiquidacion: cleanNum,
+        },
+      });
       whereClause.OR.push({
         rc: {
           numero: cleanNum,
@@ -411,9 +441,27 @@ export async function fetchLiquidationData(
       },
     ];
 
+    const parsedPendingLiqTerm = parseLiquidationSearchTerm(trimmed);
+    if (parsedPendingLiqTerm) {
+      pendingWhereClause.AND[0].OR.push({
+        idLiquidacion: parsedPendingLiqTerm.num,
+        ...(parsedPendingLiqTerm.fullYear
+          ? {
+              fecha: {
+                gte: new Date(Date.UTC(parsedPendingLiqTerm.fullYear, 0, 1)),
+                lt: new Date(Date.UTC(parsedPendingLiqTerm.fullYear + 1, 0, 1)),
+              },
+            }
+          : {}),
+      });
+    }
+
     const cleanDigits = trimmed.replace(/\D/g, "");
     const num = cleanDigits ? parseInt(cleanDigits, 10) : NaN;
     if (!isNaN(num)) {
+      pendingWhereClause.AND[0].OR.push({
+        idLiquidacion: num,
+      });
       pendingWhereClause.AND[0].OR.push({
         numero: num,
       });
@@ -624,6 +672,14 @@ export async function calculateLiquidation(rcId: number) {
       include: { cliente: true },
     });
     if (!rc) return { error: "Comprobante no encontrado." };
+
+    const validIdLiquidacion = getValidIdLiquidacion({ idLiquidacion: rc.idLiquidacion });
+    if (validIdLiquidacion === null) {
+      return {
+        error:
+          "No se puede crear la liquidación: el Recibo seleccionado no tiene cargado el N° de Liquidación (IdLiquidacion) en Cbtes. Cárguelo en el ERP y vuelva a intentar.",
+      };
+    }
 
     const activePeriod = await getActivePeriodInfo();
 
@@ -1567,7 +1623,8 @@ async function uploadLiquidationSnapshotToCloud(
       .slice(0, 20);
 
     const prefix = tipo === "PENDIENTE" ? "Reporte_Pendiente" : "Reporte_Distribuido";
-    const customFileName = `${prefix}_LIQ_${String(liquidationId).padStart(4, "0")}_${cleanClient}_${Date.now()}.xlsx`;
+    const liqSlug = formatLiquidationFileSlug(reportData.liquidation);
+    const customFileName = `${prefix}_${liqSlug}_${cleanClient}_${Date.now()}.xlsx`;
 
     const storageRes = await uploadToStorage({
       file: buffer,
@@ -1764,7 +1821,7 @@ export async function notifyHospital(
       };
     }
 
-    const liqCode = `LIQ-${String(liq.id).padStart(4, "0")}`;
+    const liqCode = formatLiquidationCode(liq);
     const obraSocialName = (liq.rc?.cliente?.nombre || "Obra Social").trim();
     const MONTH_NAMES = [
       "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -1822,6 +1879,17 @@ export async function notifyHospital(
           ...(reportePendienteUrl ? { reportePendienteUrl, reportePendienteFileName } : {}),
         },
       });
+
+      // Si es una rectificación, reabrir el estado de finalización por hospital para que puedan revalidar
+      if (wasNotifiedBefore) {
+        await tx.liquidacionDetalle.updateMany({
+          where: { liquidationId },
+          data: {
+            distribucionFinalizadaAt: null,
+            distribucionFinalizadaPorId: null,
+          },
+        });
+      }
 
       if (detailCuits.length > 0) {
         for (const targetCuit of detailCuits) {
@@ -2103,9 +2171,11 @@ export async function saveLiquidacionPersonalDistributions(
     honorarios: number;
     sobreasignacion: number;
   }[],
-  hospitalId?: number
+  hospitalId?: number,
+  options?: { finalizeForHospital?: boolean }
 ) {
   try {
+    const finalizeForHospital = Boolean(options?.finalizeForHospital);
     const session = await auth.api.getSession({ headers: await headers() });
     const sessionUser = session?.user as any;
     if (!sessionUser || isUserReadOnlyAuditor(sessionUser?.role)) {
@@ -2116,7 +2186,16 @@ export async function saveLiquidacionPersonalDistributions(
     const emisorNombre =
       sessionUser?.name?.trim() || sessionUser?.email?.trim() || "Establecimiento Hospital";
 
-    // Validation: An agent can receive EITHER Honorarios OR Sobreasignacion, but NOT both
+    const isAdmin = isUserAdmin(sessionUser?.role);
+
+    // Validation: An agent can receive EITHER Honorarios OR Sobreasignacion, but NOT both, and no negatives
+    const invalidNegative = distributions.find(
+      (d) => Number(d.honorarios || 0) < 0 || Number(d.sobreasignacion || 0) < 0
+    );
+    if (invalidNegative) {
+      return { error: "No se permiten importes negativos en Honorarios o Sobreasignación." };
+    }
+
     const invalidExclusivity = distributions.find(
       (d) => Number(d.honorarios || 0) > 0 && Number(d.sobreasignacion || 0) > 0
     );
@@ -2134,12 +2213,89 @@ export async function saveLiquidacionPersonalDistributions(
           cuit: sessionUser.cuit,
         })
       : undefined;
+    const isHospitalUser =
+      !isAdmin && isUserHospital(sessionUser?.role, resolvedUserEmpresaId ?? sessionUser?.hospitalId);
     const effectiveEmpresaId =
       resolvedUserEmpresaId && resolvedUserEmpresaId > 0
         ? resolvedUserEmpresaId
         : hospitalId && Number(hospitalId) > 0
         ? Number(hospitalId)
         : 0;
+
+    let hospitalScopeCuit = "";
+    if (isHospitalUser || finalizeForHospital) {
+      if (effectiveEmpresaId <= 0) {
+        return {
+          error: "No se pudo identificar el establecimiento sanitario asignado a su usuario.",
+        };
+      }
+      const targetEmpresa = await prisma.empresa.findUnique({
+        where: { id: effectiveEmpresaId },
+        select: { id: true, cuit: true },
+      });
+      hospitalScopeCuit = cleanCuit(targetEmpresa?.cuit);
+      if (!hospitalScopeCuit) {
+        return {
+          error: "Su establecimiento no posee un CUIT válido configurado en EMPRESAS.",
+        };
+      }
+
+      const preCheckLiq = await prisma.liquidacion.findUnique({
+        where: { id: liquidationId },
+        select: {
+          status: true,
+          details: {
+            select: {
+              id: true,
+              cuit: true,
+              netoAPagar: true,
+              distribucionFinalizadaAt: true,
+              hospital: { select: { cuit: true } },
+            },
+          },
+        },
+      });
+
+      if (!preCheckLiq) {
+        return { error: "Liquidación no encontrada." };
+      }
+      if (preCheckLiq.status === "CERRADA" || preCheckLiq.status === "CERRADO") {
+        return { error: "Esta liquidación ya se encuentra cerrada y no puede modificarse." };
+      }
+      if (finalizeForHospital && preCheckLiq.status === "PENDIENTE") {
+        return { error: "No se puede finalizar una liquidación que aún no fue notificada." };
+      }
+
+      const myDetails = preCheckLiq.details.filter(
+        (d) => cleanCuit(d.cuit || d.hospital?.cuit) === hospitalScopeCuit
+      );
+      if (myDetails.length === 0) {
+        return { error: "Su establecimiento no posee comprobantes incluidos en esta liquidación." };
+      }
+
+      const alreadyFinalized = myDetails.every((d) => Boolean(d.distribucionFinalizadaAt));
+      if (alreadyFinalized) {
+        return {
+          error: "La distribución de su establecimiento ya fue finalizada y se encuentra en estado DISTRIBUIDO.",
+        };
+      }
+
+      const round2Pre = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
+      const myNeto = round2Pre(
+        myDetails.reduce((acc, d) => acc + Number(d.netoAPagar || 0), 0)
+      );
+      const totalAssignedIncoming = round2Pre(
+        distributions.reduce(
+          (acc, d) => acc + round2Pre(d.honorarios) + round2Pre(d.sobreasignacion),
+          0
+        )
+      );
+      if (totalAssignedIncoming > round2Pre(myNeto + 0.01)) {
+        return {
+          error: `El total asignado a personal ($${totalAssignedIncoming.toFixed(2)}) excede el Neto a Distribuir de su establecimiento ($${myNeto.toFixed(2)}).`,
+        };
+      }
+    }
 
     // Validar agentes nuevos contra el Periodo SISPER vigente (mes actual o 1 mes de gracia;
     // los agentes ya guardados previamente en esta liquidación se preservan para no afectar históricos).
@@ -2210,7 +2366,10 @@ export async function saveLiquidacionPersonalDistributions(
       }
     }
 
-    // Atomic transaction: cleans previous and inserts new rows safely scoped by IdEmpresa
+    const finalizedAtDate = finalizeForHospital ? new Date() : null;
+    let allHospitalsCompleted = false;
+
+    // Atomic transaction: cleans previous, inserts new rows, marks hospital finalization if requested, and updates status
     await prisma.$transaction(async (tx) => {
       // 1. Clean previous distribution rows for this hospital in this liquidation
       if (effectiveEmpresaId > 0) {
@@ -2286,7 +2445,34 @@ export async function saveLiquidacionPersonalDistributions(
         });
       }
 
-      // 3. Automatically evaluate and update liquidation status
+      // 2.5. Si el hospital confirmó "Finalizar Distribución", marcar todos sus renglones (por CUIT)
+      if (finalizeForHospital && hospitalScopeCuit && finalizedAtDate) {
+        const currentHospitalDetails = await tx.liquidacionDetalle.findMany({
+          where: { liquidationId },
+          select: {
+            id: true,
+            cuit: true,
+            hospital: { select: { cuit: true } },
+          },
+        });
+        const matchingIds = currentHospitalDetails
+          .filter((d) => cleanCuit(d.cuit || d.hospital?.cuit) === hospitalScopeCuit)
+          .map((d) => d.id);
+
+        if (matchingIds.length === 0) {
+          throw new Error("Su establecimiento no posee comprobantes incluidos en esta liquidación.");
+        }
+
+        await tx.liquidacionDetalle.updateMany({
+          where: { id: { in: matchingIds } },
+          data: {
+            distribucionFinalizadaAt: finalizedAtDate,
+            distribucionFinalizadaPorId: emisorId,
+          },
+        });
+      }
+
+      // 3. Evaluate and update liquidation status based on explicit per-hospital finalization
       const allDetails = await tx.liquidacionDetalle.findMany({
         where: { liquidationId },
         include: { compra: true, hospital: true },
@@ -2296,89 +2482,41 @@ export async function saveLiquidacionPersonalDistributions(
         where: { idLiquidacion: liquidationId },
       });
 
-      const allCuils = allPersonalDist.map((p) => p.cuil);
-      const allEmpIds = Array.from(
-        new Set(allPersonalDist.map((p) => Number(p.idEmpresa || 0)).filter((id) => id > 0))
-      );
-
-      const [mspAgents, distEmpresas] = await Promise.all([
-        allCuils.length > 0
-          ? tx.imPersonalMsp.findMany({
-              where: { cuil: { in: allCuils } },
-              include: {
-                empresa: {
-                  select: { id: true, descripcion: true, cuit: true },
-                },
-              },
-            })
-          : Promise.resolve([]),
-        allEmpIds.length > 0
-          ? tx.empresa.findMany({
-              where: { id: { in: allEmpIds } },
-              select: { id: true, descripcion: true, cuit: true },
-            })
-          : Promise.resolve([]),
-      ]);
-
-      const empresaById = new Map<number, { id: number; descripcion: string; cuit: string }>();
-      for (const e of distEmpresas) {
-        empresaById.set(e.id, {
-          id: e.id,
-          descripcion: e.descripcion || "",
-          cuit: e.cuit ? String(e.cuit) : "",
-        });
-      }
-
-      const cuilToEmpresas = new Map<string, { id: number; descripcion: string; cuit: string }[]>();
-      for (const ag of mspAgents) {
-        if (ag.cuil && ag.empresa) {
-          const cuilStr = ag.cuil.toString();
-          const list = cuilToEmpresas.get(cuilStr) || [];
-          list.push({
-            id: ag.idEmpresa,
-            descripcion: ag.empresa.descripcion || "",
-            cuit: ag.empresa.cuit ? String(ag.empresa.cuit) : "",
-          });
-          cuilToEmpresas.set(cuilStr, list);
-        }
-      }
-
-      const hospitalTotals = new Map<string, { netoAPagar: number; distributed: number }>();
+      const hospitalGroups = new Map<
+        string,
+        { netoAPagar: number; totalRows: number; finalizedRows: number }
+      >();
       for (const d of allDetails) {
         const hid = d.hospitalId || d.compra?.hospitalId;
         const detCuit = cleanCuit(d.cuit || d.hospital?.cuit);
-        const key = hid ? `id-${hid}` : detCuit ? `cuit-${detCuit}` : `name-${d.prestadorNombre}`;
-        const current = hospitalTotals.get(key) || { netoAPagar: 0, distributed: 0 };
+        const key = detCuit ? `cuit-${detCuit}` : hid ? `id-${hid}` : `name-${d.prestadorNombre}`;
+        const current = hospitalGroups.get(key) || {
+          netoAPagar: 0,
+          totalRows: 0,
+          finalizedRows: 0,
+        };
         current.netoAPagar = round2(current.netoAPagar + Number(d.netoAPagar || 0));
-        hospitalTotals.set(key, current);
-      }
-
-      for (const p of allPersonalDist) {
-        const total = round2(Number(p.honorarios || 0) + Number(p.sobreasignacion || 0));
-        if (total <= 0) continue;
-
-        const empList = cuilToEmpresas.get(p.cuil.toString()) || [];
-        const match = resolvePersonalDistributionHospital(p, empresaById, empList, allDetails);
-
-        if (match.hospitalKey && hospitalTotals.has(match.hospitalKey)) {
-          const current = hospitalTotals.get(match.hospitalKey)!;
-          current.distributed = round2(current.distributed + total);
-        } else if (hospitalTotals.size === 1) {
-          const first = Array.from(hospitalTotals.values())[0];
-          first.distributed = round2(first.distributed + total);
+        current.totalRows += 1;
+        if (d.distribucionFinalizadaAt) {
+          current.finalizedRows += 1;
         }
+        hospitalGroups.set(key, current);
       }
 
-      const totalHospitals = hospitalTotals.size;
+      const totalHospitals = hospitalGroups.size;
       let completedHospitals = 0;
-      let totalDistributed = 0;
-
-      for (const [, hData] of hospitalTotals.entries()) {
-        totalDistributed = round2(totalDistributed + hData.distributed);
-        if (hData.netoAPagar > 0 && hData.distributed >= hData.netoAPagar) {
+      for (const [, hData] of hospitalGroups.entries()) {
+        if (hData.totalRows > 0 && hData.finalizedRows >= hData.totalRows) {
           completedHospitals++;
         }
       }
+
+      const totalDistributed = allPersonalDist.reduce(
+        (acc, p) => round2(acc + Number(p.honorarios || 0) + Number(p.sobreasignacion || 0)),
+        0
+      );
+
+      allHospitalsCompleted = totalHospitals > 0 && completedHospitals >= totalHospitals;
 
       const currentLiq = await tx.liquidacion.findUnique({
         where: { id: liquidationId },
@@ -2389,6 +2527,8 @@ export async function saveLiquidacionPersonalDistributions(
           periodMes: true,
           rc: {
             select: {
+              idLiquidacion: true,
+              fecha: true,
               cliente: { select: { nombre: true } },
             },
           },
@@ -2397,11 +2537,15 @@ export async function saveLiquidacionPersonalDistributions(
 
       if (currentLiq && currentLiq.status !== "CERRADA") {
         let newStatus = currentLiq.status;
-        if (totalHospitals > 0 && completedHospitals >= totalHospitals) {
+        if (allHospitalsCompleted) {
           newStatus = "DISTRIBUIDA";
-        } else if (totalDistributed > 0) {
+        } else if (completedHospitals > 0 || totalDistributed > 0) {
           newStatus = "EN PROCESO";
-        } else if (currentLiq.status === "DISTRIBUIDA" || currentLiq.status === "EN PROCESO" || currentLiq.status === "EN_PROCESO") {
+        } else if (
+          currentLiq.status === "DISTRIBUIDA" ||
+          currentLiq.status === "EN PROCESO" ||
+          currentLiq.status === "EN_PROCESO"
+        ) {
           newStatus = "NOTIFICADO";
         }
 
@@ -2416,7 +2560,11 @@ export async function saveLiquidacionPersonalDistributions(
               "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
               "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
             ];
-            const liqCode = `LIQ-${String(liquidationId).padStart(4, "0")}`;
+            const liqCode = formatLiquidationCode({
+              id: liquidationId,
+              rc: currentLiq.rc,
+              periodAnio: currentLiq.periodAnio,
+            });
             const obraSocial = currentLiq.rc?.cliente?.nombre?.trim() || "Obra Social";
             const periodLabel =
               currentLiq.mesCarga?.trim() ||
@@ -2479,11 +2627,36 @@ export async function saveLiquidacionPersonalDistributions(
     revalidatePath("/dashboard/hospital-portal");
     revalidatePath("/dashboard/consolidation");
 
-    return { success: true };
+    return {
+      success: true,
+      newStatus: updatedLiq?.status,
+      finalizedAt: finalizedAtDate ? finalizedAtDate.toISOString() : null,
+      allHospitalsCompleted,
+    };
   } catch (e: any) {
     console.error("Error saving liquidacion personal distributions:", e);
     return { error: e.message || "Error al guardar los honorarios y sobreasignaciones." };
   }
+}
+
+/**
+ * Finaliza la distribución de fondos del establecimiento sanitario autenticado
+ * en la liquidación indicada, guardando los montos vigentes y marcando sus renglones
+ * (`distribucionFinalizadaAt`, `distribucionFinalizadaPorId`) de forma atómica.
+ */
+export async function finalizeHospitalDistributionAction(
+  liquidationId: number,
+  distributions: {
+    idAgente?: string | number;
+    cuil?: string | number;
+    honorarios: number;
+    sobreasignacion: number;
+  }[],
+  hospitalId?: number
+) {
+  return saveLiquidacionPersonalDistributions(liquidationId, distributions, hospitalId, {
+    finalizeForHospital: true,
+  });
 }
 
 async function getFullLiquidationExcelReportDataInternal(id: number) {

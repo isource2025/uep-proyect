@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
 import { getLiquidationStatusConfig } from "@/lib/constants";
 import { getLiquidationExcelReportData } from "@/app/dashboard/liquidations/actions";
-import { formatCuit } from "@/lib/hospital-mapping";
+import { cleanCuit, formatCuit } from "@/lib/hospital-mapping";
+import { formatLiquidationCode, formatLiquidationFileSlug } from "@/lib/liquidation-number";
 
 function formatMoney(val: any): number {
   const num = Number(val);
@@ -121,7 +122,8 @@ export function buildLiquidationWorkbook(
 
   const clientName = liq.rc?.cliente?.nombre || "Obra Social";
   const clientCuit = liq.rc?.cliente?.cuit ? formatCuit(liq.rc.cliente.cuit) : "-";
-  const liqCode = `LIQ-${String(liq.id).padStart(4, "0")}`;
+  const liqCode = formatLiquidationCode(liq);
+  const liqFileSlug = formatLiquidationFileSlug(liq);
   const statusLabel = getLiquidationStatusConfig(effectiveStatus).label;
   const rcNumber = liq.rc ? `${String(liq.rc.puntoVenta).padStart(4, "0")}-${String(liq.rc.numero).padStart(8, "0")}` : "-";
   const fcVentasList: string[] = Array.from(
@@ -150,8 +152,8 @@ export function buildLiquidationWorkbook(
   const normaLegalText = formatNormaLegalText(normaLegalFinal, effectiveStatus);
 
   const details = liq.details || [];
-  const personalDistributions = isExplicitPending ? [] : (liq.personalDistributions || []);
-  const distributions = isExplicitPending ? [] : (liq.distributions || []);
+  const personalDistributions = liq.personalDistributions || [];
+  const distributions = liq.distributions || [];
 
   // =========================================================================
   // 1. HOJA 1: LIQUIDACIÓN DE COBRANZA
@@ -499,7 +501,7 @@ export function buildLiquidationWorkbook(
   });
 
   // Título principal
-  ws2.mergeCells("A1:H1");
+  ws2.mergeCells("A1:G1");
   const title2 = ws2.getCell("A1");
   title2.value = isHospitalScoped
     ? `RESUMEN DE DISTRIBUCIÓN - ${hospitalScopeName || "ESTABLECIMIENTO SANITARIO"}`
@@ -510,7 +512,7 @@ export function buildLiquidationWorkbook(
   ws2.getRow(1).height = 28;
 
   // Datos Generales
-  ws2.mergeCells("A3:H3");
+  ws2.mergeCells("A3:G3");
   const sec2 = ws2.getCell("A3");
   sec2.value = "DATOS GENERALES DE LA DISTRIBUCIÓN";
   sec2.font = { name: "Arial", size: 10, bold: true, color: { argb: "FF1E293B" } };
@@ -521,7 +523,7 @@ export function buildLiquidationWorkbook(
   // Fila Obra Social
   ws2.getCell("A4").value = "Obra Social:";
   ws2.getCell("A4").font = { name: "Arial", size: 10, bold: true };
-  ws2.mergeCells("B4:H4");
+  ws2.mergeCells("B4:G4");
   const clientCell2 = ws2.getCell("B4");
   clientCell2.value = clientName;
   clientCell2.font = { name: "Arial", size: 11, bold: true, color: { argb: "FF0F172A" } };
@@ -538,7 +540,6 @@ export function buildLiquidationWorkbook(
   ws2.getCell("D5").value = mesCarga;
   ws2.getCell("F5").value = "Recibo UEP N°:";
   ws2.getCell("F5").font = { name: "Arial", size: 9, bold: true };
-  ws2.mergeCells("G5:H5");
   ws2.getCell("G5").value = rcNumber;
 
   // Fila Estado, Expediente, Norma Legal
@@ -551,7 +552,6 @@ export function buildLiquidationWorkbook(
   ws2.getCell("D6").value = liq.expediente || "Sin asignar";
   ws2.getCell("F6").value = "N° NORMA LEGAL:";
   ws2.getCell("F6").font = { name: "Arial", size: 9, bold: true, color: { argb: "FF0F172A" } };
-  ws2.mergeCells("G6:H6");
   ws2.getCell("G6").value = normaLegalText;
   ws2.getCell("G6").font = { name: "Arial", size: 9, bold: true, color: normaLegalText === "Sin asignar" ? { argb: "FF64748B" } : { argb: "FF047857" } };
 
@@ -563,7 +563,6 @@ export function buildLiquidationWorkbook(
     ws2.getCell("B7").value = operador;
     ws2.getCell("F7").value = "Fecha Emisión:";
     ws2.getCell("F7").font = { name: "Arial", size: 9, bold: true };
-    ws2.mergeCells("G7:H7");
     ws2.getCell("G7").value = fechaGeneracion;
   } else {
     ws2.getCell("A7").value = "Fecha Emisión:";
@@ -576,7 +575,7 @@ export function buildLiquidationWorkbook(
   ws2.getCell("A8").value = "Facturas de Venta (FC):";
   ws2.getCell("A8").font = { name: "Arial", size: 9, bold: true };
   ws2.getCell("A8").alignment = { horizontal: "left", vertical: "middle" };
-  ws2.mergeCells("B8:H8");
+  ws2.mergeCells("B8:G8");
   const fcCell2 = ws2.getCell("B8");
   fcCell2.value = fcVentasText;
   fcCell2.font = {
@@ -588,9 +587,10 @@ export function buildLiquidationWorkbook(
   fcCell2.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
   ws2.getRow(8).height = Math.max(20, Math.ceil(fcVentasText.length / 85) * 16);
 
-  // Agrupar distribución por hospital
+  // Agrupar distribución por hospital (priorizando CUIT normalizado)
   const hospitalMap = new Map<string, {
     id?: number;
+    cleanCuitStr: string;
     name: string;
     localidad: string;
     cuit: string;
@@ -602,15 +602,20 @@ export function buildLiquidationWorkbook(
     sobreasignacion: number;
     gastos: number;
   }>();
+  const cuitToHospitalMapKey = new Map<string, string>();
+  const provIdToHospitalMapKey = new Map<number, string>();
 
   for (const d of details) {
     const hid = d.hospitalId || d.compra?.hospitalId;
     const name = d.prestadorNombre || d.hospital?.nombre || `Hospital #${hid || "?"}`;
     const localidad = String(d.localidad || "").trim();
-    const cuit = formatCuit(d.cuit || d.hospital?.cuit || d.compra?.hospital?.cuit || "");
-    const key = hid ? `id-${hid}` : `name-${name}`;
+    const rawCuit = d.cuit || d.hospital?.cuit || d.compra?.hospital?.cuit || "";
+    const cleanDetCuit = cleanCuit(rawCuit);
+    const cuit = formatCuit(rawCuit);
+    const key = cleanDetCuit ? `cuit-${cleanDetCuit}` : hid ? `id-${hid}` : `name-${name}`;
     const existing = hospitalMap.get(key) || {
       id: hid,
+      cleanCuitStr: cleanDetCuit,
       name,
       localidad: localidad || "-",
       cuit: cuit || "-",
@@ -633,15 +638,25 @@ export function buildLiquidationWorkbook(
     existing.ga = formatMoney(existing.ga + Number(d.ga || 0));
     existing.netoAPagar = formatMoney(existing.netoAPagar + Number(d.netoAPagar || 0));
     hospitalMap.set(key, existing);
+    if (cleanDetCuit && !cuitToHospitalMapKey.has(cleanDetCuit)) {
+      cuitToHospitalMapKey.set(cleanDetCuit, key);
+    }
+    if (hid && !provIdToHospitalMapKey.has(Number(hid))) {
+      provIdToHospitalMapKey.set(Number(hid), key);
+    }
   }
 
   for (const p of personalDistributions) {
     const hon = formatMoney(p.honorarios || 0);
     const sob = formatMoney(p.sobreasignacion || 0);
-    const key = p.hospitalKey || (p.hospitalId ? `id-${p.hospitalId}` : undefined);
+    const cleanPCuit = cleanCuit(p.hospitalCuit);
+    const matchedKey =
+      (cleanPCuit ? cuitToHospitalMapKey.get(cleanPCuit) : undefined) ||
+      (p.hospitalKey && hospitalMap.has(p.hospitalKey) ? p.hospitalKey : undefined) ||
+      (p.hospitalId ? provIdToHospitalMapKey.get(Number(p.hospitalId)) : undefined);
 
-    if (key && hospitalMap.has(key)) {
-      const item = hospitalMap.get(key)!;
+    if (matchedKey && hospitalMap.has(matchedKey)) {
+      const item = hospitalMap.get(matchedKey)!;
       item.honorarios = formatMoney(item.honorarios + hon);
       item.sobreasignacion = formatMoney(item.sobreasignacion + sob);
     } else if (hospitalMap.size === 1) {
@@ -656,8 +671,9 @@ export function buildLiquidationWorkbook(
     const sob = formatMoney(dist.sobreasignaciones || 0);
     const gas = formatMoney(dist.gastos || 0);
     const hid = dist.agent?.hospitalId;
-    if (hid && hospitalMap.has(`id-${hid}`)) {
-      const item = hospitalMap.get(`id-${hid}`)!;
+    const matchedKey = hid ? provIdToHospitalMapKey.get(Number(hid)) : undefined;
+    if (matchedKey && hospitalMap.has(matchedKey)) {
+      const item = hospitalMap.get(matchedKey)!;
       item.honorarios = formatMoney(item.honorarios + hon);
       item.sobreasignacion = formatMoney(item.sobreasignacion + sob);
       item.gastos = formatMoney(item.gastos + gas);
@@ -669,7 +685,7 @@ export function buildLiquidationWorkbook(
     }
   }
 
-  // Tabla Distribución
+  // Tabla Distribución (7 columnas A-G; sin columna Estado Distribución)
   let nextRow2 = 10;
   const headers2 = [
     "Hospital / Establecimiento",
@@ -679,13 +695,12 @@ export function buildLiquidationWorkbook(
     "Gastos Disponible ($)",
     "Total Distribuido ($)",
     "Diferencia / Restante ($)",
-    "Estado Distribución",
   ];
 
   const headerRow2 = ws2.getRow(nextRow2);
   headerRow2.values = headers2;
   headerRow2.height = 24;
-  styleRow(headerRow2, 1, 8, {
+  styleRow(headerRow2, 1, 7, {
     font: { name: "Arial", size: 9, bold: true, color: { argb: "FF0F172A" } },
     fill: headerFill,
     border: thinBorder,
@@ -706,10 +721,6 @@ export function buildLiquidationWorkbook(
     const totalDist = formatMoney(totalAsignado + gastosCalc);
     const diff = formatMoney(h.netoAPagar - totalDist);
 
-    const isCompleted = h.netoAPagar > 0 && Math.abs(diff) <= 0.05;
-    const hasStarted = totalAsignado > 0;
-    const estado = isCompleted ? "COMPLETO" : hasStarted ? "EN CARGA" : "SIN INICIAR";
-
     sumNeto += h.netoAPagar;
     sumHon += h.honorarios;
     sumSob += h.sobreasignacion;
@@ -725,11 +736,10 @@ export function buildLiquidationWorkbook(
       formatMoney(gastosCalc),
       formatMoney(totalDist),
       formatMoney(diff),
-      estado,
     ];
     r.height = 20;
 
-    styleRow(r, 1, 8, {
+    styleRow(r, 1, 7, {
       font: { name: "Arial", size: 9 },
       border: thinBorder,
       alignment: { vertical: "middle" },
@@ -740,13 +750,6 @@ export function buildLiquidationWorkbook(
       r.getCell(c).numFmt = accountingNumFmt;
       r.getCell(c).alignment = { vertical: "middle", horizontal: "right" };
     }
-    r.getCell(8).alignment = { vertical: "middle", horizontal: "center" };
-    r.getCell(8).font = {
-      name: "Arial",
-      size: 9,
-      bold: true,
-      color: isCompleted ? { argb: "FF047857" } : hasStarted ? { argb: "FFB45309" } : { argb: "FF64748B" },
-    };
 
     nextRow2++;
   }
@@ -761,11 +764,10 @@ export function buildLiquidationWorkbook(
     formatMoney(sumGas),
     formatMoney(sumDist),
     formatMoney(sumNeto - sumDist),
-    sumNeto > 0 && Math.abs(sumNeto - sumDist) <= 0.05 ? "COMPLETADO" : "EN PROCESO",
   ];
   totRow2.height = 24;
 
-  styleRow(totRow2, 1, 8, {
+  styleRow(totRow2, 1, 7, {
     font: { name: "Arial", size: 9, bold: true },
     fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } },
     border: doubleBottomBorder,
@@ -777,18 +779,16 @@ export function buildLiquidationWorkbook(
     totRow2.getCell(c).numFmt = accountingNumFmt;
     totRow2.getCell(c).alignment = { vertical: "middle", horizontal: "right" };
   }
-  totRow2.getCell(8).alignment = { vertical: "middle", horizontal: "center" };
 
   // Anchos de columna Hoja 2 (encabezados en 1 sola línea sin cortar ($), ajustado a 1 hoja A4 horizontal)
   ws2.columns = [
-    { key: "hosp", width: 38 }, // Hospital / Establecimiento
+    { key: "hosp", width: 42 }, // Hospital / Establecimiento
     { key: "neto", width: 24 }, // Neto a Distribuir ($)
     { key: "sob", width: 30 }, // Sobreasignación Personal ($)
     { key: "hon", width: 25 }, // Honorarios Médicos ($)
     { key: "gas", width: 24 }, // Gastos Disponible ($)
     { key: "totd", width: 24 }, // Total Distribuido ($)
     { key: "diff", width: 27 }, // Diferencia / Restante ($)
-    { key: "est", width: 22 }, // Estado Distribución
   ];
 
   // =========================================================================
@@ -1201,8 +1201,8 @@ export function buildLiquidationWorkbook(
   }
 
   const fileName = sanitizedHospital
-    ? `${filePrefix}_${liqCode}_${sanitizedHospital}_${sanitizedClient}.xlsx`
-    : `${filePrefix}_${liqCode}_${sanitizedClient}.xlsx`;
+    ? `${filePrefix}_${liqFileSlug}_${sanitizedHospital}_${sanitizedClient}.xlsx`
+    : `${filePrefix}_${liqFileSlug}_${sanitizedClient}.xlsx`;
 
   return { workbook: wb, fileName };
 }

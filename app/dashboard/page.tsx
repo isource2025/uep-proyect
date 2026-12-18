@@ -6,11 +6,12 @@ import { redirect } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { Building2, Users, FileText, Landmark, ArrowUpRight, DollarSign, CalendarDays } from "lucide-react";
+import { Building2, Users, FileText, Landmark, ArrowUpRight, DollarSign, CalendarDays, Receipt } from "lucide-react";
 import Link from "next/link";
 import { getActivePeriodInfo } from "@/lib/periods";
 import { ClientRedirect } from "@/components/client-redirect";
-import { isUserReadOnlyAuditor } from "@/lib/constants";
+import { isUserReadOnlyAuditor, getLiquidationStatusBadge, getLiquidationStatusConfig } from "@/lib/constants";
+import { formatLiquidationCode } from "@/lib/liquidation-number";
 
 export const revalidate = 0; // Force dynamic rendering so database updates show immediately
 
@@ -36,22 +37,46 @@ export default async function DashboardPage() {
       />
     );
   }
-  // Fetch summary stats, active period, recent cbtes and aggregations in parallel to minimize latency
-  const [hospitalCount, legacyAgentCount, fcCount, rcCount, activePeriod, recentCbtes, totalInvoiced] = await Promise.all([
+  // Fetch summary stats, active period, recent cbtes/liquidations and aggregations in parallel to minimize latency
+  const [
+    hospitalCount,
+    legacyAgentCount,
+    fcCount,
+    rcCount,
+    liquidationCount,
+    activePeriod,
+    recentCbtes,
+    recentLiquidations,
+    totalInvoiced,
+  ] = await Promise.all([
     prisma.empresa.count({ where: { id: { not: 1 }, activo: true } }),
     prisma.agente.count(),
     prisma.cbte.count({ where: { type: "FC" } }),
-    prisma.cbte.count({ where: { type: "RC" } }),
+    isReadOnlyAuditor ? Promise.resolve(0) : prisma.cbte.count({ where: { type: "RC" } }),
+    isReadOnlyAuditor ? prisma.liquidacion.count() : Promise.resolve(0),
     getActivePeriodInfo(),
-    prisma.cbte.findMany({
-      take: 5,
-      orderBy: { fecha: "desc" },
-      include: { cliente: true },
-    }),
+    isReadOnlyAuditor
+      ? Promise.resolve([])
+      : prisma.cbte.findMany({
+          take: 5,
+          orderBy: { fecha: "desc" },
+          include: { cliente: true },
+        }),
+    isReadOnlyAuditor
+      ? prisma.liquidacion.findMany({
+          take: 5,
+          orderBy: { createdAt: "desc" },
+          include: {
+            rc: {
+              include: { cliente: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
     prisma.cbte.aggregate({
       _sum: { importe: true },
       where: { type: "FC" },
-    })
+    }),
   ]);
 
   // Contar agentes ÚNICOS (por CUIL distinto) dentro del último período SISPER cargado
@@ -101,14 +126,23 @@ export default async function DashboardPage() {
       href: "/dashboard/liquidations",
       color: "text-blue-600 dark:text-blue-400 bg-blue-500/10 border-blue-500/20",
     },
-    {
-      title: "Recibos de Cobranza (RC)",
-      value: rcCount,
-      description: "Recibos de cobro de obras sociales",
-      icon: Landmark,
-      href: "/dashboard/liquidations",
-      color: "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/20",
-    },
+    isReadOnlyAuditor
+      ? {
+          title: "Liquidaciones Registradas",
+          value: liquidationCount,
+          description: "Liquidaciones generadas en el sistema",
+          icon: Receipt,
+          href: "/dashboard/liquidations",
+          color: "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/20",
+        }
+      : {
+          title: "Recibos de Cobranza (RC)",
+          value: rcCount,
+          description: "Recibos de cobro de obras sociales",
+          icon: Landmark,
+          href: "/dashboard/liquidations",
+          color: "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/20",
+        },
   ];
 
   return (
@@ -198,68 +232,124 @@ export default async function DashboardPage() {
 
       {/* Main Grid split */}
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-7">
-        {/* Recent Invoices / Receipts Table */}
+        {/* Recent Invoices / Receipts Table (or Recent Liquidations for Auditor) */}
         <Card className="lg:col-span-4 border-border bg-card text-card-foreground">
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-lg font-bold text-foreground">Comprobantes Recientes (ERP)</CardTitle>
+              <CardTitle className="text-lg font-bold text-foreground">
+                {isReadOnlyAuditor ? "Liquidaciones Recientes" : "Comprobantes Recientes (ERP)"}
+              </CardTitle>
               <CardDescription className="text-muted-foreground text-xs mt-1">
-                Últimos comprobantes de cobro (RC) y venta (FC) importados del ERP.
+                {isReadOnlyAuditor
+                  ? "Últimas liquidaciones registradas disponibles para consulta y control."
+                  : "Últimos comprobantes de cobro (RC) y venta (FC) importados del ERP."}
               </CardDescription>
             </div>
             <Link href="/dashboard/liquidations">
-              <Button size="sm" variant="outline" className="border-border text-foreground hover:bg-muted text-xs gap-1.5 h-8 cursor-pointer">
+              <Button size="sm" variant="outline" className="border-border text-foreground hover:bg-muted text-xs gap-1.5 h-8 cursor-pointer shrink-0">
                 Ver Liquidaciones
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </Button>
             </Link>
           </CardHeader>
           <CardContent>
-            <div className="rounded-lg border border-border overflow-hidden">
-              <Table>
-                <TableHeader className="bg-muted/50 text-muted-foreground">
-                  <TableRow className="hover:bg-transparent border-border">
-                    <TableHead className="font-semibold text-xs">Tipo</TableHead>
-                    <TableHead className="font-semibold text-xs">Número</TableHead>
-                    <TableHead className="font-semibold text-xs">Fecha</TableHead>
-                    <TableHead className="font-semibold text-xs">Cliente</TableHead>
-                    <TableHead className="font-semibold text-xs text-right">Importe</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {recentCbtes.length === 0 ? (
-                    <TableRow className="border-border">
-                      <TableCell colSpan={5} className="text-center text-muted-foreground text-sm py-8">
-                        No hay comprobantes cargados.
-                      </TableCell>
+            <div className="rounded-lg border border-border overflow-x-auto">
+              {isReadOnlyAuditor ? (
+                <Table>
+                  <TableHeader className="bg-muted/50 text-muted-foreground">
+                    <TableRow className="hover:bg-transparent border-border">
+                      <TableHead className="font-semibold text-xs">N° Liq.</TableHead>
+                      <TableHead className="font-semibold text-xs">Fecha</TableHead>
+                      <TableHead className="font-semibold text-xs">Obra Social</TableHead>
+                      <TableHead className="font-semibold text-xs">Estado</TableHead>
+                      <TableHead className="font-semibold text-xs text-right">Importe</TableHead>
                     </TableRow>
-                  ) : (
-                    recentCbtes.map((cbte) => (
-                      <TableRow key={cbte.id} className="hover:bg-muted/40 border-border text-foreground">
-                        <TableCell>
-                          <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-2xs font-semibold ${
-                            cbte.type === "RC"
-                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
-                              : "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25"
-                          }`}>
-                            {cbte.type}
-                          </span>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-foreground">{cbte.puntoVenta}-{cbte.numero}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {new Date(cbte.fecha).toLocaleDateString("es-AR")}
-                        </TableCell>
-                        <TableCell className="text-xs font-medium text-foreground truncate max-w-[120px]">
-                          {cbte.cliente.nombre}
-                        </TableCell>
-                        <TableCell className="text-right text-xs font-semibold text-foreground">
-                          {formatCurrency(cbte.importe)}
+                  </TableHeader>
+                  <TableBody>
+                    {recentLiquidations.length === 0 ? (
+                      <TableRow className="border-border">
+                        <TableCell colSpan={5} className="text-center text-muted-foreground text-sm py-8">
+                          No hay liquidaciones registradas.
                         </TableCell>
                       </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
+                    ) : (
+                      recentLiquidations.map((liq) => (
+                        <TableRow key={liq.id} className="hover:bg-muted/40 border-border text-foreground">
+                          <TableCell className="font-mono text-xs font-bold whitespace-nowrap">
+                            <Link
+                              href={`/dashboard/liquidations/${liq.id}`}
+                              className="text-emerald-600 dark:text-emerald-400 hover:underline"
+                            >
+                              {formatLiquidationCode(liq)}
+                            </Link>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                            {new Date(liq.createdAt).toLocaleDateString("es-AR")}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium text-foreground truncate max-w-[160px]">
+                            {liq.rc?.cliente?.nombre || "Sin Obra Social"}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getLiquidationStatusBadge(liq.status)}`}
+                            >
+                              {getLiquidationStatusConfig(liq.status).label}
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-right text-xs font-semibold text-foreground whitespace-nowrap">
+                            {formatCurrency(liq.rc?.importe)}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              ) : (
+                <Table>
+                  <TableHeader className="bg-muted/50 text-muted-foreground">
+                    <TableRow className="hover:bg-transparent border-border">
+                      <TableHead className="font-semibold text-xs">Tipo</TableHead>
+                      <TableHead className="font-semibold text-xs">Número</TableHead>
+                      <TableHead className="font-semibold text-xs">Fecha</TableHead>
+                      <TableHead className="font-semibold text-xs">Cliente</TableHead>
+                      <TableHead className="font-semibold text-xs text-right">Importe</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {recentCbtes.length === 0 ? (
+                      <TableRow className="border-border">
+                        <TableCell colSpan={5} className="text-center text-muted-foreground text-sm py-8">
+                          No hay comprobantes cargados.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      recentCbtes.map((cbte) => (
+                        <TableRow key={cbte.id} className="hover:bg-muted/40 border-border text-foreground">
+                          <TableCell>
+                            <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-2xs font-semibold ${
+                              cbte.type === "RC"
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
+                                : "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25"
+                            }`}>
+                              {cbte.type}
+                            </span>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-foreground">{cbte.puntoVenta}-{cbte.numero}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {new Date(cbte.fecha).toLocaleDateString("es-AR")}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium text-foreground truncate max-w-[120px]">
+                            {cbte.cliente.nombre}
+                          </TableCell>
+                          <TableCell className="text-right text-xs font-semibold text-foreground">
+                            {formatCurrency(cbte.importe)}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
             </div>
           </CardContent>
         </Card>

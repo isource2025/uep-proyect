@@ -45,6 +45,8 @@ import {
   Building2,
   MoreVertical,
   Bell,
+  Mail,
+  Phone,
 } from "lucide-react";
 import { getLiquidationStatusConfig, getLiquidationStatusBadge } from "@/lib/constants";
 import { downloadLiquidationExcel } from "@/lib/export-liquidation-excel";
@@ -608,6 +610,8 @@ export function LiquidationsTable({
                                 const hospitalMap = new Map<string, {
                                   id?: number;
                                   name: string;
+                                  email: string | null;
+                                  telefono: string | null;
                                   netoAPagar: number;
                                   distributed: number;
                                   totalRows: number;
@@ -625,11 +629,19 @@ export function LiquidationsTable({
                                   const existing = hospitalMap.get(key) || {
                                     id: hid,
                                     name,
+                                    email: null,
+                                    telefono: null,
                                     netoAPagar: 0,
                                     distributed: 0,
                                     totalRows: 0,
                                     finalizedRows: 0,
                                   };
+                                  if (!existing.email && d.hospitalEmail) {
+                                    existing.email = d.hospitalEmail;
+                                  }
+                                  if (!existing.telefono && d.hospitalTelefono) {
+                                    existing.telefono = d.hospitalTelefono;
+                                  }
                                   existing.netoAPagar = round2(existing.netoAPagar + Number(d.netoAPagar || 0));
                                   existing.totalRows += 1;
                                   if (d.distribucionFinalizadaAt) {
@@ -1132,7 +1144,7 @@ export function LiquidationsTable({
         open={!!selectedHospitalProgress}
         onOpenChange={(open) => !open && setSelectedHospitalProgress(null)}
       >
-        <DialogContent className="w-full max-w-[95vw] sm:max-w-3xl lg:max-w-4xl max-h-[88vh] flex flex-col p-4 sm:p-6">
+        <DialogContent className="w-full max-w-[96vw] sm:max-w-4xl lg:max-w-5xl max-h-[88vh] flex flex-col p-4 sm:p-6">
           <DialogHeader>
             <div className="flex items-center gap-2.5">
               <div className="p-2 rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 shrink-0">
@@ -1175,11 +1187,12 @@ export function LiquidationsTable({
               <Table className="w-full">
                 <TableHeader className="bg-muted/60 text-muted-foreground">
                   <TableRow className="border-border">
-                    <TableHead className="text-3xs uppercase font-semibold py-2.5 min-w-[200px]">Hospital / CAPS</TableHead>
-                    <TableHead className="text-3xs uppercase font-semibold text-center w-[120px]">Estado</TableHead>
-                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Neto Asignado</TableHead>
-                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Personal Asignado</TableHead>
-                    <TableHead className="text-3xs uppercase font-semibold text-right w-[150px]">Gastos Disponible</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold py-2.5 min-w-[180px]">Hospital / CAPS</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold min-w-[190px]">Contacto</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold text-center w-[110px]">Estado</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold text-right w-[135px]">Neto Asignado</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold text-right w-[135px]">Personal Asignado</TableHead>
+                    <TableHead className="text-3xs uppercase font-semibold text-right w-[135px]">Gastos Disponible</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1187,6 +1200,34 @@ export function LiquidationsTable({
                     <TableRow key={idx} className="border-border hover:bg-muted/30 text-xs">
                       <TableCell className="font-medium text-foreground py-2.5 whitespace-normal break-words">
                         {h.name}
+                      </TableCell>
+                      <TableCell className="py-2.5 align-middle">
+                        {h.email || h.telefono ? (
+                          <div className="flex flex-col gap-1 min-w-0">
+                            {h.email && (
+                              <a
+                                href={`mailto:${h.email}`}
+                                title={h.email}
+                                className="inline-flex items-center gap-1.5 text-[11px] font-mono text-blue-600 dark:text-blue-400 hover:underline max-w-[230px]"
+                              >
+                                <Mail className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{h.email}</span>
+                              </a>
+                            )}
+                            {h.telefono && (
+                              <a
+                                href={`tel:${String(h.telefono).replace(/[^\d+]/g, "")}`}
+                                title={h.telefono}
+                                className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-600 dark:text-emerald-400 hover:underline max-w-[230px]"
+                              >
+                                <Phone className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{h.telefono}</span>
+                              </a>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground italic">Sin contacto</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-center whitespace-nowrap">
                         <span

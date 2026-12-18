@@ -50,12 +50,23 @@ export const USER_ROLES: Record<string, UserRoleConfig> = {
 
 /**
  * Convierte un string de roles separados por coma (ej. "1,4") en un array de IDs limpios.
+ * Soporta tanto IDs numéricos ("1", "2", "3", "4") como alias textuales ("ADMIN", "AUDITOR", "LIQUIDADOR", "HOSPITAL").
  */
 export function parseUserRoleIds(rolesStr?: string | null): string[] {
   if (!rolesStr) return [];
   return String(rolesStr)
     .split(",")
-    .map((r) => r.trim())
+    .map((r) => {
+      const clean = r.trim();
+      if (!clean) return "";
+      if (USER_ROLES[clean]) return clean;
+      const upper = clean.toUpperCase();
+      if (upper.includes("ADMIN")) return "1";
+      if (upper.includes("AUDITOR") || upper.includes("CONTABLE")) return "2";
+      if (upper.includes("LIQUIDADOR")) return "3";
+      if (upper.includes("HOSPITAL") || upper.includes("CAPS")) return "4";
+      return clean;
+    })
     .filter(Boolean);
 }
 

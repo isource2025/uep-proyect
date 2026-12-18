@@ -294,6 +294,9 @@ export async function fetchLiquidationData(
   searchQuery?: string,
   pendingSearchQuery?: string
 ) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  const isReadOnlyAuditor = isUserReadOnlyAuditor((session?.user as any)?.role);
+
   const skip = (page - 1) * limit;
   const pendingSkip = (pendingPage - 1) * pendingLimit;
 
@@ -506,11 +509,12 @@ export async function fetchLiquidationData(
   }
 
   // Load all paginated lists and total counts in parallel to maximize query performance
+  // Nota: el perfil Auditor / Contable (solo lectura) nunca debe recibir ni consultar recibos pendientes.
   const [
     liquidations,
     totalLiquidationsCount,
     pendingRcs,
-    totalPendingRcsCount
+    totalPendingRcsCount,
   ] = await Promise.all([
     prisma.liquidacion.findMany({
       where: whereClause,
@@ -549,23 +553,27 @@ export async function fetchLiquidationData(
       take: limit,
     }),
     prisma.liquidacion.count({ where: whereClause }),
-    prisma.cbte.findMany({
-      where: pendingWhereClause,
-      include: {
-        cliente: true,
-        appliedAsRc: {
+    isReadOnlyAuditor
+      ? Promise.resolve([])
+      : prisma.cbte.findMany({
+          where: pendingWhereClause,
           include: {
-            fc: true,
+            cliente: true,
+            appliedAsRc: {
+              include: {
+                fc: true,
+              },
+            },
           },
-        },
-      },
-      orderBy: { fecha: "desc" },
-      skip: pendingSkip,
-      take: pendingLimit,
-    }),
-    prisma.cbte.count({
-      where: pendingWhereClause,
-    }),
+          orderBy: { fecha: "desc" },
+          skip: pendingSkip,
+          take: pendingLimit,
+        }),
+    isReadOnlyAuditor
+      ? Promise.resolve(0)
+      : prisma.cbte.count({
+          where: pendingWhereClause,
+        }),
   ]);
 
   // Collect all unique cuils and idEmpresas from all liquidations' personalDistributions
@@ -580,7 +588,7 @@ export async function fetchLiquidationData(
   }
 
   const allEmpresaIds = Array.from(allEmpresaIdsSet);
-  const [mspAgents, distEmpresas] = await Promise.all([
+  const [mspAgents, distEmpresas, contactEmpresas] = await Promise.all([
     allCuils.length > 0
       ? prisma.imPersonalMsp.findMany({
           where: { cuil: { in: allCuils } },
@@ -597,7 +605,30 @@ export async function fetchLiquidationData(
           select: { id: true, descripcion: true, cuit: true },
         })
       : Promise.resolve([]),
+    prisma.empresa.findMany({
+      where: { cuit: { not: null } },
+      select: { cuit: true, email: true, telefono: true, activo: true },
+      orderBy: [{ activo: "desc" }, { id: "asc" }],
+    }),
   ]);
+
+  // Mapa estricto CUIT normalizado -> datos de contacto institucional en EMPRESAS
+  const empresaContactByCuit = new Map<string, { email: string | null; telefono: string | null }>();
+  for (const emp of contactEmpresas) {
+    const c = cleanCuit(emp.cuit);
+    if (c.length !== 11) continue;
+    const empEmail = emp.email?.trim() || null;
+    const empTelefono = emp.telefono?.trim() || null;
+    const prev = empresaContactByCuit.get(c);
+    if (!prev) {
+      empresaContactByCuit.set(c, { email: empEmail, telefono: empTelefono });
+    } else {
+      empresaContactByCuit.set(c, {
+        email: prev.email || empEmail,
+        telefono: prev.telefono || empTelefono,
+      });
+    }
+  }
 
   const empresaById = new Map<number, { id: number; descripcion: string; cuit: string }>();
   for (const e of distEmpresas) {
@@ -624,6 +655,17 @@ export async function fetchLiquidationData(
 
   const sanitizedLiquidations = liquidations.map((liq) => {
     const sanitized = sanitizarLiquidacionCabecera(liq);
+    if (sanitized && sanitized.details) {
+      sanitized.details = sanitized.details.map((d: any) => {
+        const detCuit = cleanCuit(d.cuit || d.hospital?.cuit || d.compra?.hospital?.cuit);
+        const contact = detCuit.length === 11 ? empresaContactByCuit.get(detCuit) : undefined;
+        return {
+          ...d,
+          hospitalEmail: contact?.email || null,
+          hospitalTelefono: contact?.telefono || null,
+        };
+      });
+    }
     if (sanitized && sanitized.personalDistributions) {
       sanitized.personalDistributions = sanitized.personalDistributions.map((p: any) => {
         const empList = cuilToEmpresas.get(String(p.cuil)) || [];

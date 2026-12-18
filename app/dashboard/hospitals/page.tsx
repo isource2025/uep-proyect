@@ -37,6 +37,7 @@ export default async function HospitalsPage({
         localidad: true,
         cuit: true,
         email: true,
+        telefono: true,
         activo: true,
       },
       orderBy: { descripcion: "asc" },
@@ -58,6 +59,7 @@ export default async function HospitalsPage({
     localidad: h.localidad?.trim() || null,
     cuit: cleanCuit(h.cuit) || null,
     email: h.email?.trim() || null,
+    telefono: h.telefono?.trim() || null,
     activo: h.activo,
   }));
 
@@ -87,7 +89,7 @@ export default async function HospitalsPage({
             Gestión de Hospitales
           </h1>
           <p className="text-sm text-muted-foreground">
-            Efectores públicos (EMPRESAS): datos institucionales, estado operativo y correos corporativos para notificaciones de liquidaciones.
+            Efectores públicos (EMPRESAS): datos institucionales, estado operativo, correos corporativos y teléfonos de contacto.
           </p>
         </div>
 

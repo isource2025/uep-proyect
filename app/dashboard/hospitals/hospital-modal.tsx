@@ -20,6 +20,7 @@ import {
   Loader2,
   AlertCircle,
   Mail,
+  Phone,
   MapPin,
   ShieldCheck,
   ShieldAlert,
@@ -36,6 +37,7 @@ export interface HospitalRecord {
   localidad: string | null;
   cuit: string | null;
   email: string | null;
+  telefono: string | null;
   activo: boolean;
 }
 
@@ -82,6 +84,7 @@ export function HospitalModal({
     localidad: "",
     cuit: "",
     email: "",
+    telefono: "",
   });
 
   const isEdit = mode === "edit" || !!hospital;
@@ -125,6 +128,7 @@ export function HospitalModal({
           localidad: hospital.localidad || "",
           cuit: initialCuit,
           email: hospital.email || "",
+          telefono: hospital.telefono || "",
         });
       } else {
         setCuitAutoSource(null);
@@ -133,6 +137,7 @@ export function HospitalModal({
           localidad: "",
           cuit: "",
           email: "",
+          telefono: "",
         });
       }
       setError("");
@@ -236,6 +241,7 @@ export function HospitalModal({
     const trimmedLocalidad = formData.localidad.trim();
     const digitsCuit = formData.cuit.replace(/[^\d]/g, "");
     const trimmedEmail = formData.email.trim();
+    const trimmedTelefono = formData.telefono.trim();
 
     if (!trimmedName) {
       errors.name = "El nombre o razón social es obligatorio.";
@@ -269,6 +275,10 @@ export function HospitalModal({
       }
     }
 
+    if (trimmedTelefono.length > 45) {
+      errors.telefono = "Máximo 45 caracteres (límite de EMPRESAS.TEEmpresa).";
+    }
+
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -288,6 +298,7 @@ export function HospitalModal({
       payload.set("localidad", formData.localidad.trim());
       payload.set("cuit", formData.cuit.replace(/[^\d]/g, ""));
       payload.set("email", formData.email.trim());
+      payload.set("telefono", formData.telefono.trim());
 
       const res = isEdit
         ? await updateHospitalAction(payload)
@@ -532,39 +543,75 @@ export function HospitalModal({
             </div>
           )}
 
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <Label
-                htmlFor={`email-${hospital?.id ?? "new"}`}
-                className="text-foreground text-xs font-semibold flex flex-wrap items-center gap-1.5 min-w-0"
-              >
-                <Mail className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                <span>Correo Corporativo (Notificaciones)</span>
-                <span className="text-red-500">*</span>
-              </Label>
-              <span className="text-3xs text-muted-foreground font-mono shrink-0">
-                {formData.email.trim().length}/40
-              </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 min-w-0">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <Label
+                  htmlFor={`email-${hospital?.id ?? "new"}`}
+                  className="text-foreground text-xs font-semibold flex flex-wrap items-center gap-1.5 min-w-0"
+                >
+                  <Mail className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                  <span>Correo Corporativo</span>
+                  <span className="text-red-500">*</span>
+                </Label>
+                <span className="text-3xs text-muted-foreground font-mono shrink-0">
+                  {formData.email.trim().length}/40
+                </span>
+              </div>
+              <Input
+                id={`email-${hospital?.id ?? "new"}`}
+                name="email"
+                type="email"
+                maxLength={40}
+                value={formData.email}
+                onChange={handleChange}
+                placeholder="administracion@hospital.gob.ar"
+                disabled={loading}
+                className={`w-full bg-background text-xs sm:text-sm h-10 font-mono ${
+                  fieldErrors.email ? "border-red-500/70 focus-visible:ring-red-500" : "border-border"
+                }`}
+              />
+              <p className="text-[11px] text-muted-foreground leading-snug break-words whitespace-normal">
+                Casilla institucional para avisos de liquidaciones (independiente de <code className="text-3xs">imPersonal</code>).
+              </p>
+              {fieldErrors.email && (
+                <p className="text-[11px] text-red-500 font-medium break-words whitespace-normal">{fieldErrors.email}</p>
+              )}
             </div>
-            <Input
-              id={`email-${hospital?.id ?? "new"}`}
-              name="email"
-              type="email"
-              maxLength={40}
-              value={formData.email}
-              onChange={handleChange}
-              placeholder="administracion@hospital.gob.ar"
-              disabled={loading}
-              className={`w-full bg-background text-xs sm:text-sm h-10 font-mono ${
-                fieldErrors.email ? "border-red-500/70 focus-visible:ring-red-500" : "border-border"
-              }`}
-            />
-            <p className="text-[11px] text-muted-foreground leading-snug break-words whitespace-normal">
-              Casilla institucional donde el efector recibirá los avisos de liquidaciones (independiente de los correos personales de acceso en <code className="text-3xs">imPersonal</code>).
-            </p>
-            {fieldErrors.email && (
-              <p className="text-[11px] text-red-500 font-medium break-words whitespace-normal">{fieldErrors.email}</p>
-            )}
+
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <Label
+                  htmlFor={`telefono-${hospital?.id ?? "new"}`}
+                  className="text-foreground text-xs font-semibold flex flex-wrap items-center gap-1.5 min-w-0"
+                >
+                  <Phone className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                  <span>Teléfono de Contacto</span>
+                </Label>
+                <span className="text-3xs text-muted-foreground font-mono shrink-0">
+                  {formData.telefono.trim().length}/45
+                </span>
+              </div>
+              <Input
+                id={`telefono-${hospital?.id ?? "new"}`}
+                name="telefono"
+                type="tel"
+                maxLength={45}
+                value={formData.telefono}
+                onChange={handleChange}
+                placeholder="Ej. 0379-4421234 / +54 9 379..."
+                disabled={loading}
+                className={`w-full bg-background text-xs sm:text-sm h-10 font-mono ${
+                  fieldErrors.telefono ? "border-red-500/70 focus-visible:ring-red-500" : "border-border"
+                }`}
+              />
+              <p className="text-[11px] text-muted-foreground leading-snug break-words whitespace-normal">
+                Teléfono de administración o referente del establecimiento (opcional).
+              </p>
+              {fieldErrors.telefono && (
+                <p className="text-[11px] text-red-500 font-medium break-words whitespace-normal">{fieldErrors.telefono}</p>
+              )}
+            </div>
           </div>
         </form>
 

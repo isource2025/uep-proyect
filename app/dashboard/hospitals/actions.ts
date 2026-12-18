@@ -37,11 +37,13 @@ function validateHospitalFormData(formData: FormData) {
   const rawLocalidad = (formData.get("localidad") as string) || "";
   const rawCuit = (formData.get("cuit") as string) || "";
   const rawEmail = (formData.get("email") as string) || "";
+  const rawTelefono = (formData.get("telefono") as string) || "";
 
   const name = rawName.trim().toUpperCase();
   const localidad = rawLocalidad.trim().toUpperCase();
   const digitsCuit = rawCuit.replace(/[^\d]/g, "");
   const email = rawEmail.trim().toLowerCase();
+  const telefono = rawTelefono.trim();
 
   if (!name) {
     return { error: "El nombre o razón social es obligatorio." };
@@ -68,6 +70,9 @@ function validateHospitalFormData(formData: FormData) {
   if (email.length > 40) {
     return { error: "El correo corporativo en EMPRESAS admite un máximo de 40 caracteres." };
   }
+  if (telefono.length > 45) {
+    return { error: "El teléfono de contacto en EMPRESAS admite un máximo de 45 caracteres." };
+  }
 
   return {
     data: {
@@ -76,6 +81,7 @@ function validateHospitalFormData(formData: FormData) {
       cuit: Number(digitsCuit),
       digitsCuit,
       email,
+      telefono: telefono || null,
     },
   };
 }
@@ -92,7 +98,7 @@ export async function createHospitalAction(formData: FormData) {
       return { error: parsed.error || "Datos inválidos." };
     }
 
-    const { descripcion, localidad, cuit, digitsCuit, email } = parsed.data;
+    const { descripcion, localidad, cuit, digitsCuit, email, telefono } = parsed.data;
 
     // Regla obligatoria: el CUIT debe existir previamente en PROVEEDORES (ERP)
     const matchingProveedor = await findProveedorByNormalizedCuit(digitsCuit);
@@ -115,6 +121,7 @@ export async function createHospitalAction(formData: FormData) {
           localidad,
           cuit,
           email,
+          telefono,
           activo: true,
         },
       });
@@ -122,6 +129,7 @@ export async function createHospitalAction(formData: FormData) {
 
     revalidatePath("/dashboard/hospitals");
     revalidatePath("/dashboard/users");
+    revalidatePath("/dashboard/liquidations");
     return { success: true };
   } catch (e: any) {
     console.error("Error creating hospital in EMPRESAS:", e);
@@ -147,7 +155,7 @@ export async function updateHospitalAction(formData: FormData) {
       return { error: parsed.error || "Datos inválidos." };
     }
 
-    const { descripcion, localidad, cuit, digitsCuit, email } = parsed.data;
+    const { descripcion, localidad, cuit, digitsCuit, email, telefono } = parsed.data;
 
     // Regla obligatoria: el CUIT debe coincidir con un registro existente en PROVEEDORES (ERP)
     const matchingProveedor = await findProveedorByNormalizedCuit(digitsCuit);
@@ -173,12 +181,14 @@ export async function updateHospitalAction(formData: FormData) {
           localidad,
           cuit,
           email,
+          telefono,
         },
       });
     });
 
     revalidatePath("/dashboard/hospitals");
     revalidatePath("/dashboard/users");
+    revalidatePath("/dashboard/liquidations");
     revalidatePath("/dashboard");
     return { success: true };
   } catch (e: any) {

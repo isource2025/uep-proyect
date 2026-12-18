@@ -574,6 +574,7 @@ export function BulkHospitalDetailsModal({
                       <th className="text-left py-2 px-2.5">Prestador (PROVEEDORES)</th>
                       <th className="text-left py-2 px-2">CUIT</th>
                       <th className="text-left py-2 px-2">Ref / Comp.</th>
+                      <th className="text-left py-2 px-2">Período</th>
                       <th className="text-right py-2 px-2">Facturado</th>
                       <th className="text-right py-2 px-2">Déb/Créd/Aj.</th>
                       <th className="text-right py-2 px-2">Bruto</th>
@@ -599,6 +600,9 @@ export function BulkHospitalDetailsModal({
                           </td>
                           <td className="py-2 px-2 font-mono text-3xs whitespace-nowrap">
                             {row.fcHospital}
+                          </td>
+                          <td className="py-2 px-2 font-mono text-3xs whitespace-nowrap text-foreground">
+                            {row.periodo}
                           </td>
                           <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
                             {formatCurrency(row.totalFacturado)}

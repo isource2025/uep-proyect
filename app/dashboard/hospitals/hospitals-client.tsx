@@ -21,6 +21,7 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Phone,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -92,7 +93,7 @@ export function HospitalsTableClient({
     const terms = normalized.split(/\s+/).filter(Boolean);
     return statusScopedHospitals.filter((h) => {
       const searchable = normalizeSearchText(
-        `${h.descripcion} ${h.localidad || ""} ${h.cuit || ""} ${h.email || ""}`
+        `${h.descripcion} ${h.localidad || ""} ${h.cuit || ""} ${h.email || ""} ${h.telefono || ""}`
       );
       return terms.every((term) => searchable.includes(term));
     });
@@ -128,7 +129,7 @@ export function HospitalsTableClient({
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <SearchBar
               name="query"
-              placeholder="Buscar en tiempo real por nombre, localidad, CUIT o correo..."
+              placeholder="Buscar en tiempo real por nombre, localidad, CUIT, correo o teléfono..."
               value={searchQuery}
               onChange={setSearchQuery}
               onClear={() => setSearchQuery("")}
@@ -204,7 +205,7 @@ export function HospitalsTableClient({
                   <TableHead className="font-semibold text-3xs uppercase">Localidad</TableHead>
                   <TableHead className="font-semibold text-3xs uppercase">CUIT</TableHead>
                   <TableHead className="font-semibold text-3xs uppercase">
-                    Correo Corporativo
+                    Contacto
                   </TableHead>
                   <TableHead className="font-semibold text-3xs uppercase">Estado</TableHead>
                   {isAdmin && (
@@ -287,18 +288,32 @@ export function HospitalsTableClient({
                         })()}
                       </TableCell>
                       <TableCell className="text-xs">
-                        {hospital.email ? (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-300 font-mono text-2xs max-w-full">
-                            <Mail className="h-3 w-3 shrink-0" />
-                            <span className="truncate max-w-[220px]" title={hospital.email}>
-                              {hospital.email}
+                        <div className="flex flex-col gap-1 items-start min-w-0">
+                          {hospital.email ? (
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-300 font-mono text-2xs max-w-full">
+                              <Mail className="h-3 w-3 shrink-0" />
+                              <span className="truncate max-w-[220px]" title={hospital.email}>
+                                {hospital.email}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-3xs font-medium">
+                              Sin correo asignado
                             </span>
-                          </div>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-3xs font-medium">
-                            Sin correo asignado
-                          </span>
-                        )}
+                          )}
+                          {hospital.telefono ? (
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-mono text-2xs max-w-full">
+                              <Phone className="h-3 w-3 shrink-0" />
+                              <span className="truncate max-w-[220px]" title={hospital.telefono}>
+                                {hospital.telefono}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground/70 pl-1">
+                              Sin teléfono
+                            </span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs whitespace-nowrap">
                         {hospital.activo ? (

@@ -19,12 +19,16 @@ import LiquidationDetailClient from "./liquidation-detail-client";
 
 interface PageProps {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ from?: string; tab?: string }>;
 }
 
 export const revalidate = 0;
 
-export default async function LiquidationDetailPage({ params }: PageProps) {
-  const { id } = await params;
+export default async function LiquidationDetailPage({ params, searchParams }: PageProps) {
+  const [{ id }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams ?? Promise.resolve(undefined),
+  ]);
   const liqId = parseInt(id, 10);
   if (isNaN(liqId)) {
     notFound();
@@ -251,6 +255,27 @@ export default async function LiquidationDetailPage({ params }: PageProps) {
   const notificationHistory = historyRes?.history || [];
   const initialRectificationRequests = rectificationsRes?.requests || [];
 
+  const isStatusInConsolidation =
+    liquidationRaw.status === "DISTRIBUIDA" ||
+    liquidationRaw.status === "DISTRIBUIDO" ||
+    liquidationRaw.status === "CERRADA" ||
+    liquidationRaw.status === "CERRADO";
+  const isStatusClosed =
+    liquidationRaw.status === "CERRADA" || liquidationRaw.status === "CERRADO";
+
+  let backHref = isHospitalUser ? "/dashboard/hospital-portal" : "/dashboard/liquidations";
+  let backLabel = isHospitalUser ? "Volver al Portal" : "Volver a Liquidaciones";
+
+  if (!isHospitalUser && (resolvedSearchParams?.from === "consolidation" || isStatusInConsolidation)) {
+    const goToHistory =
+      resolvedSearchParams?.tab === "historial" ||
+      (isStatusClosed && resolvedSearchParams?.tab !== "bandeja");
+    backHref = goToHistory
+      ? "/dashboard/consolidation?tab=historial"
+      : "/dashboard/consolidation";
+    backLabel = "Volver a Consolidación";
+  }
+
   return (
     <LiquidationDetailClient
       liquidation={serializeData(liquidation)}
@@ -265,6 +290,8 @@ export default async function LiquidationDetailPage({ params }: PageProps) {
       notificationHistory={serializeData(notificationHistory)}
       erpFcItems={serializeData(erpFcItems)}
       initialRectificationRequests={serializeData(initialRectificationRequests)}
+      backHref={backHref}
+      backLabel={backLabel}
     />
   );
 }

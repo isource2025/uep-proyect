@@ -40,10 +40,10 @@ export default async function HospitalPortalPage({
   // EMPRESA del usuario: imPersonalEmpresas, o imPersonal.hospitalId (IDPROVEEDOR) -> EMPRESA validada por CUIT
   const rawHospitalId: number | undefined = await resolveUserEmpresaId(user);
 
-  // If admin user without a specific hospitalId, redirect cleanly (preserving highlight to UEP liquidations if present)
+  // If admin user without a specific hospitalId, redirect cleanly (opening liquidation detail directly if highlighted)
   if (isAdmin && (!rawHospitalId || isNaN(rawHospitalId))) {
     const targetUrl = initialHighlightId
-      ? `/dashboard/liquidations?highlight=${initialHighlightId}`
+      ? `/dashboard/liquidations/${initialHighlightId}`
       : "/dashboard";
     return (
       <ClientRedirect

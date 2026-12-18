@@ -300,7 +300,12 @@ export async function fetchLiquidationData(
   const skip = (page - 1) * limit;
   const pendingSkip = (pendingPage - 1) * pendingLimit;
 
-  const whereClause: any = {};
+  // Las liquidaciones DISTRIBUIDAS y CERRADAS pasan automáticamente al módulo de Consolidación
+  const whereClause: any = {
+    status: {
+      notIn: ["DISTRIBUIDA", "DISTRIBUIDO", "CERRADA", "CERRADO"],
+    },
+  };
   if (searchQuery) {
     const trimmed = searchQuery.trim();
     whereClause.OR = [
@@ -2680,7 +2685,7 @@ export async function saveLiquidacionPersonalDistributions(
                 targetCuit: null,
                 titulo: "Distribución completa de liquidación",
                 mensaje: `${liqCode} · ${obraSocial} (${periodLabel}) — Todos los efectores (${totalHospitals}) completaron: ${resumenEfectores}`,
-                href: `/dashboard/liquidations?highlight=${liquidationId}`,
+                href: `/dashboard/liquidations/${liquidationId}?from=consolidation`,
                 emisorId,
                 emisorNombre,
                 emailEnviado: false,

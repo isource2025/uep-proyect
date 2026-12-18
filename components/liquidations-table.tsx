@@ -277,10 +277,10 @@ export function LiquidationsTable({
 
   const defaultTitle = isHospitalUser
     ? "Liquidaciones de Obras Sociales"
-    : "Historial de Liquidaciones Generadas";
+    : "Liquidaciones en Curso";
   const defaultDescription = isHospitalUser
     ? "Seleccione una liquidación consolidada para cargar la distribución y los adjuntos."
-    : "Consulte la planilla interactiva de liquidación por cada recibo UEP y modifique débitos, créditos o adjunte los comprobantes escaneados.";
+    : "Liquidaciones activas por recibo UEP. Al completar su distribución pasan automáticamente a Consolidación.";
 
   return (
     <Card id="liquidations-table-card" className="border-border bg-card text-card-foreground">

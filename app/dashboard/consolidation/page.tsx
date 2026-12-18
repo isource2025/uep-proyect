@@ -9,7 +9,15 @@ import { ClientRedirect } from "@/components/client-redirect";
 
 export const revalidate = 0;
 
-export default async function ConsolidationPage() {
+export default async function ConsolidationPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ tab?: string }>;
+}) {
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const initialTab: "BANDEJA" | "HISTORIAL" =
+    resolvedSearchParams?.tab === "historial" ? "HISTORIAL" : "BANDEJA";
+
   const session = await auth.api.getSession({
     headers: await headers(),
   });
@@ -67,6 +75,7 @@ export default async function ConsolidationPage() {
         initialWorkspace={initialWorkspace}
         initialError={workspaceRes.error}
         canClosePeriod={!isReadOnlyAuditor}
+        initialTab={initialTab}
       />
     </div>
   );

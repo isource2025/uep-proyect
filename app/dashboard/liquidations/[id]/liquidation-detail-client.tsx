@@ -98,6 +98,8 @@ interface LiquidationDetailClientProps {
   notificationHistory?: LiquidationNotificationHistoryItem[];
   erpFcItems?: ErpFcItemRow[];
   initialRectificationRequests?: LiquidationRectificationRequestItem[];
+  backHref?: string;
+  backLabel?: string;
 }
 
 export default function LiquidationDetailClient({
@@ -113,6 +115,8 @@ export default function LiquidationDetailClient({
   notificationHistory = [],
   erpFcItems = [],
   initialRectificationRequests = [],
+  backHref,
+  backLabel,
 }: LiquidationDetailClientProps) {
   const canLoadFromSisper = agentsPeriodOrigin === "current" || agentsPeriodOrigin === "previous";
   const router = useRouter();
@@ -1657,7 +1661,9 @@ export default function LiquidationDetailClient({
             variant="outline"
             onClick={() => {
               setGoingBack(true);
-              if (isHospitalUser) {
+              if (backHref) {
+                router.push(backHref);
+              } else if (isHospitalUser) {
                 router.push("/dashboard/hospital-portal");
               } else {
                 router.push("/dashboard/liquidations");
@@ -1665,7 +1671,7 @@ export default function LiquidationDetailClient({
             }}
             disabled={goingBack || saving || savingAgents}
             className="border-border cursor-pointer text-xs h-9 flex items-center gap-1.5 shrink-0 px-2.5 lg:px-3"
-            title={isHospitalUser ? "Volver al Portal" : "Volver a Liquidaciones"}
+            title={backLabel || (isHospitalUser ? "Volver al Portal" : "Volver a Liquidaciones")}
           >
             {goingBack ? (
               <RefreshCw className="h-4 w-4 animate-spin" />
@@ -1673,7 +1679,7 @@ export default function LiquidationDetailClient({
               <ArrowLeft className="h-4 w-4" />
             )}
             <span className="hidden lg:inline">
-              {isHospitalUser ? "Volver al Portal" : "Volver a Liquidaciones"}
+              {backLabel || (isHospitalUser ? "Volver al Portal" : "Volver a Liquidaciones")}
             </span>
           </Button>
           <div className="min-w-0">

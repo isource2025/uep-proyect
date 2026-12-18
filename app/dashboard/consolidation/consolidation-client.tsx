@@ -29,6 +29,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   Inbox,
   Landmark,
@@ -99,19 +100,21 @@ interface ConsolidationClientProps {
   initialWorkspace: ConsolidationWorkspaceData;
   initialError?: string;
   canClosePeriod?: boolean;
+  initialTab?: "BANDEJA" | "HISTORIAL";
 }
 
 export function ConsolidationClient({
   initialWorkspace,
   initialError,
   canClosePeriod = true,
+  initialTab = "BANDEJA",
 }: ConsolidationClientProps) {
   const now = new Date();
   const defaultYear = now.getFullYear();
   const defaultMonth = now.getMonth() + 1;
 
   const [workspace, setWorkspace] = useState<ConsolidationWorkspaceData>(initialWorkspace);
-  const [activeTab, setActiveTab] = useState<"BANDEJA" | "HISTORIAL">("BANDEJA");
+  const [activeTab, setActiveTab] = useState<"BANDEJA" | "HISTORIAL">(initialTab);
 
   // Estado de selección en Bandeja (por defecto todas las DISTRIBUIDA seleccionadas)
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
@@ -573,18 +576,20 @@ export function ConsolidationClient({
                           <TableHead className="text-3xs font-bold uppercase text-right">Sueldos</TableHead>
                           <TableHead className="text-3xs font-bold uppercase text-right">Gastos Disp.</TableHead>
                           <TableHead className="text-3xs font-bold uppercase text-right">Neto</TableHead>
+                          <TableHead className="text-3xs font-bold uppercase text-right">Detalle</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {filteredPending.length === 0 ? (
                           <TableRow>
-                            <TableCell colSpan={7} className="text-center text-xs text-muted-foreground py-8">
+                            <TableCell colSpan={8} className="text-center text-xs text-muted-foreground py-8">
                               No se encontraron liquidaciones que coincidan con &ldquo;{searchQuery}&rdquo;.
                             </TableCell>
                           </TableRow>
                         ) : (
                           filteredPending.map((liq) => {
                             const isChecked = selectedSet.has(liq.id);
+                            const detailHref = `/dashboard/liquidations/${liq.id}?from=consolidation&tab=bandeja`;
                             return (
                               <TableRow
                                 key={liq.id}
@@ -611,7 +616,7 @@ export function ConsolidationClient({
                                 <TableCell className="py-2.5 max-w-[230px]">
                                   <div className="flex items-center gap-1.5">
                                     <Link
-                                      href={`/dashboard/liquidations/${liq.id}`}
+                                      href={detailHref}
                                       className="font-mono font-bold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
                                     >
                                       {liq.code}
@@ -677,6 +682,17 @@ export function ConsolidationClient({
 
                                 <TableCell className="text-right font-mono font-bold text-foreground whitespace-nowrap py-2.5">
                                   {formatCurrency(liq.netoAPagar)}
+                                </TableCell>
+
+                                <TableCell className="text-right whitespace-nowrap py-2.5">
+                                  <Link
+                                    href={detailHref}
+                                    title={`Abrir detalle completo de ${liq.code}`}
+                                    className="inline-flex items-center gap-1 rounded-md border border-border bg-background hover:bg-muted px-2.5 py-1 text-3xs font-semibold text-foreground transition-colors"
+                                  >
+                                    <Eye className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                    <span>Ver</span>
+                                  </Link>
                                 </TableCell>
                               </TableRow>
                             );
@@ -1058,7 +1074,7 @@ export function ConsolidationClient({
                           }
                           className="h-8 px-2 text-3xs font-semibold text-muted-foreground hover:text-foreground gap-1 cursor-pointer"
                         >
-                          <span>Detalle</span>
+                          <span>{isExpanded ? "Ocultar" : "Ver liquidaciones"}</span>
                           {isExpanded ? (
                             <ChevronUp className="h-3.5 w-3.5" />
                           ) : (
@@ -1080,39 +1096,53 @@ export function ConsolidationClient({
                               <TableHead className="text-3xs font-bold uppercase text-right">Sueldos</TableHead>
                               <TableHead className="text-3xs font-bold uppercase text-right">Gastos Disp.</TableHead>
                               <TableHead className="text-3xs font-bold uppercase text-right">G.A.</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase text-right">Detalle</TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
-                            {batch.liquidaciones.map((liq) => (
-                              <TableRow key={liq.id} className="border-border/70 text-xs">
-                                <TableCell className="py-2 font-mono font-bold">
-                                  <Link
-                                    href={`/dashboard/liquidations/${liq.id}`}
-                                    className="text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
-                                  >
-                                    {liq.code}
-                                    <ExternalLink className="h-3 w-3" />
-                                  </Link>
-                                </TableCell>
-                                <TableCell className="py-2 font-semibold">{liq.clienteSigla}</TableCell>
-                                <TableCell className="py-2 whitespace-nowrap">
-                                  <span className="font-semibold">{liq.convenio}</span>{" "}
-                                  <span className="font-mono text-3xs text-muted-foreground">({liq.ctaCteTgp})</span>
-                                </TableCell>
-                                <TableCell className="py-2 font-mono text-3xs whitespace-nowrap">
-                                  {liq.expediente || "-"} {liq.normaLegal ? `· ${liq.normaLegal}` : ""}
-                                </TableCell>
-                                <TableCell className="py-2 text-right font-mono text-blue-600 dark:text-blue-400">
-                                  {formatCurrency(liq.totalSueldos)}
-                                </TableCell>
-                                <TableCell className="py-2 text-right font-mono text-teal-600 dark:text-teal-400">
-                                  {formatCurrency(liq.totalGastosDisponible)}
-                                </TableCell>
-                                <TableCell className="py-2 text-right font-mono">
-                                  {formatCurrency(liq.ga)}
-                                </TableCell>
-                              </TableRow>
-                            ))}
+                            {batch.liquidaciones.map((liq) => {
+                              const closedDetailHref = `/dashboard/liquidations/${liq.id}?from=consolidation&tab=historial`;
+                              return (
+                                <TableRow key={liq.id} className="border-border/70 text-xs hover:bg-muted/30 transition-colors">
+                                  <TableCell className="py-2 font-mono font-bold whitespace-nowrap">
+                                    <Link
+                                      href={closedDetailHref}
+                                      className="text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                                    >
+                                      {liq.code}
+                                      <ExternalLink className="h-3 w-3 shrink-0" />
+                                    </Link>
+                                  </TableCell>
+                                  <TableCell className="py-2 font-semibold">{liq.clienteSigla}</TableCell>
+                                  <TableCell className="py-2 whitespace-nowrap">
+                                    <span className="font-semibold">{liq.convenio}</span>{" "}
+                                    <span className="font-mono text-3xs text-muted-foreground">({liq.ctaCteTgp})</span>
+                                  </TableCell>
+                                  <TableCell className="py-2 font-mono text-3xs whitespace-nowrap">
+                                    {liq.expediente || "-"} {liq.normaLegal ? `· ${liq.normaLegal}` : ""}
+                                  </TableCell>
+                                  <TableCell className="py-2 text-right font-mono text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                                    {formatCurrency(liq.totalSueldos)}
+                                  </TableCell>
+                                  <TableCell className="py-2 text-right font-mono text-teal-600 dark:text-teal-400 whitespace-nowrap">
+                                    {formatCurrency(liq.totalGastosDisponible)}
+                                  </TableCell>
+                                  <TableCell className="py-2 text-right font-mono whitespace-nowrap">
+                                    {formatCurrency(liq.ga)}
+                                  </TableCell>
+                                  <TableCell className="py-2 text-right whitespace-nowrap">
+                                    <Link
+                                      href={closedDetailHref}
+                                      title={`Ver detalle completo de ${liq.code}`}
+                                      className="inline-flex items-center gap-1 rounded-md border border-border bg-background hover:bg-muted px-2.5 py-1 text-3xs font-semibold text-foreground transition-colors"
+                                    >
+                                      <Eye className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                      <span>Ver detalle</span>
+                                    </Link>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
                           </TableBody>
                         </Table>
                       </div>

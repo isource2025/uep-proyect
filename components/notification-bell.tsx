@@ -11,6 +11,8 @@ import {
   FileWarning,
   RefreshCw,
   Receipt,
+  ShieldAlert,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -149,10 +151,24 @@ export function NotificationBell({
   };
 
   const renderIcon = (item: InAppNotificationItem) => {
-    if (item.type === "DISTRIBUCION_COMPLETA") {
+    if (item.type === "DISTRIBUCION_COMPLETA" || item.type === "RECTIFICACION_AUTORIZADA") {
       return (
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
           <CheckCircle2 className="h-4 w-4" />
+        </div>
+      );
+    }
+    if (item.type === "SOLICITUD_RECTIFICACION") {
+      return (
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+          <ShieldAlert className="h-4 w-4" />
+        </div>
+      );
+    }
+    if (item.type === "RECTIFICACION_RECHAZADA") {
+      return (
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25">
+          <XCircle className="h-4 w-4" />
         </div>
       );
     }

@@ -10,6 +10,7 @@ import { filterLiquidationForHospital } from "@/lib/hospital-liquidation-scope";
 import { resolveUserEmpresaId } from "@/lib/hospital-resolver";
 import { getActiveSisperPeriodFilter } from "@/lib/periods";
 import { fetchLiquidationNotificationHistoryAction } from "@/app/dashboard/notifications/actions";
+import { fetchLiquidationRectificationsAction } from "../rectification-actions";
 import {
   extractLocalidadFromNombre,
   fetchCbtesItemsForFcs,
@@ -205,7 +206,7 @@ export default async function LiquidationDetailPage({ params }: PageProps) {
       type: a.fc?.type ?? null,
     }));
 
-  const [healthcareProviders, historyRes, erpFcItems] = await Promise.all([
+  const [healthcareProviders, historyRes, erpFcItems, rectificationsRes] = await Promise.all([
     prisma.proveedor.findMany({
       where: {
         OR: [
@@ -235,6 +236,8 @@ export default async function LiquidationDetailPage({ params }: PageProps) {
     !isHospitalUser ? fetchLiquidationNotificationHistoryAction(liqId) : Promise.resolve(null),
     // Detalle de CbtesItems de las FC aplicadas (solo lectura, exclusivo para operadores UEP)
     !isHospitalUser ? fetchCbtesItemsForFcs(prisma, appliedFcsMeta) : Promise.resolve([]),
+    // Solicitudes de rectificación de hospitales (filtradas por CUIT para hospitales; todas para UEP)
+    fetchLiquidationRectificationsAction(liqId),
   ]);
 
   const allHospitals = healthcareProviders.map((p) => ({
@@ -246,6 +249,7 @@ export default async function LiquidationDetailPage({ params }: PageProps) {
   }));
 
   const notificationHistory = historyRes?.history || [];
+  const initialRectificationRequests = rectificationsRes?.requests || [];
 
   return (
     <LiquidationDetailClient
@@ -260,6 +264,7 @@ export default async function LiquidationDetailPage({ params }: PageProps) {
       hospitals={serializeData(allHospitals)}
       notificationHistory={serializeData(notificationHistory)}
       erpFcItems={serializeData(erpFcItems)}
+      initialRectificationRequests={serializeData(initialRectificationRequests)}
     />
   );
 }

@@ -21,7 +21,12 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { fetchLiquidationNotificationHistoryAction } from "@/app/dashboard/notifications/actions";
-import type { LiquidationNotificationHistoryItem } from "@/lib/notification-types";
+import { fetchLiquidationRectificationsAction } from "@/app/dashboard/liquidations/rectification-actions";
+import { formatCuit } from "@/lib/hospital-mapping";
+import type {
+  LiquidationNotificationHistoryItem,
+  LiquidationRectificationRequestItem,
+} from "@/lib/notification-types";
 
 interface NotificationAuditModalProps {
   isOpen: boolean;
@@ -30,6 +35,7 @@ interface NotificationAuditModalProps {
   liquidationCode?: string;
   clientName?: string;
   initialHistory?: LiquidationNotificationHistoryItem[];
+  initialRectifications?: LiquidationRectificationRequestItem[];
 }
 
 export function NotificationAuditModal({
@@ -39,8 +45,13 @@ export function NotificationAuditModal({
   liquidationCode,
   clientName,
   initialHistory,
+  initialRectifications,
 }: NotificationAuditModalProps) {
+  const [activeTab, setActiveTab] = useState<"AVISOS" | "RECTIFICACIONES">("AVISOS");
   const [history, setHistory] = useState<LiquidationNotificationHistoryItem[]>(initialHistory || []);
+  const [rectifications, setRectifications] = useState<LiquidationRectificationRequestItem[]>(
+    initialRectifications || []
+  );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -49,11 +60,17 @@ export function NotificationAuditModal({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchLiquidationNotificationHistoryAction(liquidationId);
-      if (res.error) {
-        setErrorMsg(res.error);
-      } else if (res.history) {
-        setHistory(res.history);
+      const [histRes, rectRes] = await Promise.all([
+        fetchLiquidationNotificationHistoryAction(liquidationId),
+        fetchLiquidationRectificationsAction(liquidationId),
+      ]);
+      if (histRes.error) {
+        setErrorMsg(histRes.error);
+      } else if (histRes.history) {
+        setHistory(histRes.history);
+      }
+      if (rectRes.requests) {
+        setRectifications(rectRes.requests);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || "Error al cargar la auditoría de notificaciones.");
@@ -69,8 +86,17 @@ export function NotificationAuditModal({
     } else if (!initialHistory) {
       setHistory([]);
     }
+    if (
+      initialRectifications &&
+      initialRectifications.length > 0 &&
+      initialRectifications[0]?.liquidationId === liquidationId
+    ) {
+      setRectifications(initialRectifications);
+    } else if (!initialRectifications) {
+      setRectifications([]);
+    }
     loadHistory();
-  }, [isOpen, liquidationId, initialHistory, loadHistory]);
+  }, [isOpen, liquidationId, initialHistory, initialRectifications, loadHistory]);
 
   const displayCode =
     liquidationCode || (liquidationId ? `LIQ-${String(liquidationId).padStart(4, "0")}` : "");
@@ -113,6 +139,42 @@ export function NotificationAuditModal({
               </Button>
             </div>
           </div>
+
+          {/* Tabs: Avisos y Correos | Rectificaciones (bilateral) */}
+          <div className="flex items-center gap-1.5 mt-3 pt-2.5 border-t border-border/60">
+            <button
+              type="button"
+              onClick={() => setActiveTab("AVISOS")}
+              className={cn(
+                "flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer",
+                activeTab === "AVISOS"
+                  ? "bg-card text-foreground border border-border shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Bell className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+              <span>Avisos y Correos</span>
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[10px] font-bold">
+                {history.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("RECTIFICACIONES")}
+              className={cn(
+                "flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer",
+                activeTab === "RECTIFICACIONES"
+                  ? "bg-card text-foreground border border-border shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              <span>Rectificaciones</span>
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 px-1 text-[10px] font-bold">
+                {rectifications.length}
+              </span>
+            </button>
+          </div>
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-3.5 sm:p-5 space-y-3">
@@ -121,6 +183,124 @@ export function NotificationAuditModal({
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span className="break-words">{errorMsg}</span>
             </div>
+          ) : activeTab === "RECTIFICACIONES" ? (
+            loading && rectifications.length === 0 ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <RefreshCw className="h-6 w-6 animate-spin text-amber-500" />
+                <span>Cargando historial de rectificaciones...</span>
+              </div>
+            ) : rectifications.length === 0 ? (
+              <div className="py-10 px-4 text-center flex flex-col items-center gap-2 text-muted-foreground">
+                <RefreshCw className="h-7 w-7 opacity-40" />
+                <p className="text-xs font-semibold text-foreground">
+                  Sin rectificaciones registradas
+                </p>
+                <p className="text-[11px] leading-relaxed break-words max-w-sm">
+                  Aquí quedarán auditadas tanto las rectificaciones emitidas por Administración UEP como las solicitudes enviadas por los hospitales.
+                </p>
+              </div>
+            ) : (
+              rectifications.map((rec) => {
+                const isUepOrigin = rec.estado === "EMITIDA_UEP";
+                const isApproved = rec.estado === "APROBADA";
+                const isRejected = rec.estado === "RECHAZADA";
+                const reqDate = new Date(rec.solicitadoAt);
+                const reqDateLabel = !isNaN(reqDate.getTime())
+                  ? reqDate.toLocaleString("es-AR", {
+                      day: "2-digit",
+                      month: "2-digit",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "";
+                const resDate = rec.resueltoAt ? new Date(rec.resueltoAt) : null;
+                const resDateLabel =
+                  resDate && !isNaN(resDate.getTime())
+                    ? resDate.toLocaleString("es-AR", {
+                        day: "2-digit",
+                        month: "2-digit",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : "";
+
+                return (
+                  <div
+                    key={rec.id}
+                    className="rounded-xl border border-border/80 bg-muted/15 p-3 sm:p-4 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span
+                          className={cn(
+                            "inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border",
+                            isUepOrigin
+                              ? "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30"
+                              : isApproved
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                              : isRejected
+                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30"
+                              : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                          )}
+                        >
+                          {isUepOrigin
+                            ? "Emitida por UEP"
+                            : isApproved
+                            ? "Solicitud Autorizada"
+                            : isRejected
+                            ? "Solicitud Rechazada"
+                            : "Solicitud Pendiente"}
+                        </span>
+                        <span className="inline-flex items-center rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold text-foreground max-w-full break-words whitespace-normal">
+                          {rec.hospitalNombre}
+                          {rec.hospitalCuit ? ` (${formatCuit(rec.hospitalCuit)})` : ""}
+                        </span>
+                      </div>
+                      {reqDateLabel && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono text-muted-foreground shrink-0">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          {reqDateLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-border/60 bg-background/70 p-2.5 text-xs text-foreground break-words">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-0.5">
+                        {isUepOrigin ? "Motivo / Asunto UEP:" : "Motivo solicitado por el hospital:"}
+                      </span>
+                      {rec.motivo}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1">
+                        <User className="h-3 w-3 shrink-0" />
+                        {isUepOrigin ? "Emitió:" : "Solicitó:"}{" "}
+                        <strong className="text-foreground">{rec.solicitadoPorNombre || "Usuario"}</strong>
+                      </span>
+                      {!isUepOrigin && rec.resueltoPorNombre && (
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-500" />
+                          Resolvió:{" "}
+                          <strong className="text-foreground">{rec.resueltoPorNombre}</strong>
+                          {resDateLabel ? ` (${resDateLabel})` : ""}
+                        </span>
+                      )}
+                    </div>
+
+                    {rec.observacionAdmin && (
+                      <div className="rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground break-words">
+                        <strong className="text-foreground">
+                          {isUepOrigin ? "Detalle enviado:" : "Observación Administración:"}
+                        </strong>{" "}
+                        {rec.observacionAdmin}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )
           ) : loading && history.length === 0 ? (
             <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
               <RefreshCw className="h-6 w-6 animate-spin text-emerald-500" />
@@ -139,7 +319,9 @@ export function NotificationAuditModal({
           ) : (
             history.map((ev) => {
               const isUepAud = ev.audiencia === "UEP";
-              const isRect = ev.tipo === "RECTIFICACION";
+              const isAdminAud = ev.audiencia === "ADMIN";
+              const isRect = ev.tipo === "RECTIFICACION" || ev.tipo === "SOLICITUD_RECTIFICACION";
+              const isRej = ev.tipo === "RECTIFICACION_RECHAZADA";
               const eventDate = new Date(ev.createdAt);
               const dateLabel = !isNaN(eventDate.getTime())
                 ? eventDate.toLocaleString("es-AR", {
@@ -161,9 +343,11 @@ export function NotificationAuditModal({
                       <span
                         className={cn(
                           "inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border",
-                          isUepAud
+                          isRej
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30"
+                            : isUepAud || ev.tipo === "RECTIFICACION_AUTORIZADA"
                             ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
-                            : isRect
+                            : isRect || isAdminAud
                             ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
                             : "bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30"
                         )}
@@ -171,7 +355,9 @@ export function NotificationAuditModal({
                         {ev.tipo}
                       </span>
                       <span className="inline-flex items-center rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold text-foreground max-w-full break-words whitespace-normal">
-                        {isUepAud
+                        {isAdminAud
+                          ? "Destino: Administración"
+                          : isUepAud
                           ? "Destino: UEP"
                           : ev.targetHospitalName && ev.targetCuit
                           ? `${ev.targetHospitalName} (CUIT ${ev.targetCuit})`

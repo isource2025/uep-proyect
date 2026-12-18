@@ -1937,6 +1937,29 @@ export async function notifyHospital(
             select: { id: true },
           });
 
+          if (wasNotifiedBefore) {
+            await tx.liquidacionRectificacion.create({
+              data: {
+                liquidationId,
+                hospitalCuit: targetCuit,
+                hospitalNombre: (hospName || "Establecimiento Sanitario").slice(0, 150),
+                motivo: (
+                  customOptions?.subject?.trim() ||
+                  "Rectificación emitida por Administración UEP"
+                ).slice(0, 500),
+                estado: "EMITIDA_UEP",
+                solicitadoPorId: emisorId,
+                solicitadoPorNombre: emisorNombre.slice(0, 120),
+                resueltoPorId: emisorId,
+                resueltoPorNombre: emisorNombre.slice(0, 120),
+                resueltoAt: new Date(),
+                observacionAdmin: customOptions?.message?.trim()
+                  ? customOptions.message.trim().slice(0, 500)
+                  : null,
+              },
+            });
+          }
+
           createdNotifJobs.push({
             id: created.id,
             targetCuit,
@@ -1961,6 +1984,33 @@ export async function notifyHospital(
           },
           select: { id: true },
         });
+
+        if (wasNotifiedBefore) {
+          await tx.liquidacionRectificacion.create({
+            data: {
+              liquidationId,
+              hospitalCuit: "",
+              hospitalNombre: (
+                hospitalNames.length === 1
+                  ? hospitalNames[0]
+                  : "Todos los establecimientos"
+              ).slice(0, 150),
+              motivo: (
+                customOptions?.subject?.trim() ||
+                "Rectificación emitida por Administración UEP"
+              ).slice(0, 500),
+              estado: "EMITIDA_UEP",
+              solicitadoPorId: emisorId,
+              solicitadoPorNombre: emisorNombre.slice(0, 120),
+              resueltoPorId: emisorId,
+              resueltoPorNombre: emisorNombre.slice(0, 120),
+              resueltoAt: new Date(),
+              observacionAdmin: customOptions?.message?.trim()
+                ? customOptions.message.trim().slice(0, 500)
+                : null,
+            },
+          });
+        }
 
         createdNotifJobs.push({
           id: created.id,

@@ -325,3 +325,159 @@ export async function sendLiquidationNotificationEmail(
     html,
   });
 }
+
+export interface HospitalRectificationResolutionEmailParams {
+  to: string[];
+  liquidationId: number;
+  liquidationCode: string;
+  obraSocial: string;
+  periodLabel: string;
+  hospitalName: string;
+  approved: boolean;
+  motivoSolicitado: string;
+  observacionAdmin?: string | null;
+  resueltoPorNombre: string;
+  portalBaseUrl?: string;
+}
+
+export async function sendHospitalRectificationResolutionEmail(
+  params: HospitalRectificationResolutionEmailParams
+): Promise<SendEmailResult> {
+  const baseUrl = resolvePortalBaseUrl(params.portalBaseUrl);
+  const portalUrl = `${baseUrl}/dashboard/liquidations/${params.liquidationId}`;
+
+  const accentBg = params.approved ? "#059669" : "#e11d48";
+  const badgeBg = params.approved ? "#ecfdf5" : "#fff1f2";
+  const badgeBorder = params.approved ? "#a7f3d0" : "#fecdd3";
+  const badgeColor = params.approved ? "#065f46" : "#9f1239";
+  const badgeText = params.approved
+    ? "RECTIFICACIÓN AUTORIZADA"
+    : "SOLICITUD DE RECTIFICACIÓN RECHAZADA";
+  const heading = params.approved
+    ? "Rectificación de Distribución Autorizada"
+    : "Solicitud de Rectificación Rechazada";
+  const leadText = params.approved
+    ? "La Administración de la Unidad Ejecutora Provincial (UEP) autorizó su solicitud de rectificación. Ya puede ingresar al Portal de Hospitales para modificar la carga de Honorarios y Sobreasignaciones y volver a presionar Finalizar Distribución."
+    : "La Administración de la Unidad Ejecutora Provincial (UEP) rechazó su solicitud de rectificación. La distribución de su establecimiento permanece en estado DISTRIBUIDO sin modificaciones.";
+
+  const obsBlock = params.observacionAdmin?.trim()
+    ? `
+      <tr>
+        <td style="padding:6px 0;font-size:13px;color:#64748b;width:150px;vertical-align:top;">Observación Admin:</td>
+        <td style="padding:6px 0;font-size:13px;font-weight:600;color:#0f172a;">${escapeHtml(params.observacionAdmin.trim())}</td>
+      </tr>`
+    : "";
+
+  const html = `<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(heading)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:24px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+            <tr>
+              <td style="background-color:${accentBg};padding:22px 28px;">
+                <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#ffffff;opacity:0.9;">
+                  UNIDAD EJECUTORA PROVINCIAL · MSP CORRIENTES
+                </p>
+                <h1 style="margin:6px 0 0 0;font-size:20px;line-height:1.3;font-weight:800;color:#ffffff;">
+                  ${escapeHtml(heading)}
+                </h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:24px 28px 10px 28px;">
+                <span style="display:inline-block;padding:5px 11px;border-radius:9999px;background-color:${badgeBg};border:1px solid ${badgeBorder};color:${badgeColor};font-size:11px;font-weight:700;letter-spacing:0.05em;">
+                  ${badgeText}
+                </span>
+                <p style="margin:16px 0 18px 0;font-size:14px;line-height:1.6;color:#334155;">
+                  ${escapeHtml(leadText)}
+                </p>
+
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:20px;">
+                  <tr>
+                    <td style="padding:6px 0;font-size:13px;color:#64748b;width:150px;">Liquidación N°:</td>
+                    <td style="padding:6px 0;font-size:13px;font-weight:800;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;">${escapeHtml(params.liquidationCode)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:13px;color:#64748b;">Establecimiento:</td>
+                    <td style="padding:6px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(params.hospitalName)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:13px;color:#64748b;">Obra Social:</td>
+                    <td style="padding:6px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(params.obraSocial)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:13px;color:#64748b;">Período:</td>
+                    <td style="padding:6px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(params.periodLabel)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:6px 0;font-size:13px;color:#64748b;vertical-align:top;">Motivo solicitado:</td>
+                    <td style="padding:6px 0;font-size:13px;color:#334155;">${escapeHtml(params.motivoSolicitado)}</td>
+                  </tr>
+                  ${obsBlock}
+                  <tr>
+                    <td style="padding:6px 0;font-size:13px;color:#64748b;">Resuelto por:</td>
+                    <td style="padding:6px 0;font-size:13px;font-weight:600;color:#334155;">${escapeHtml(params.resueltoPorNombre)}</td>
+                  </tr>
+                </table>
+
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:8px 0 18px 0;">
+                  <tr>
+                    <td align="center" style="border-radius:8px;background-color:${accentBg};">
+                      <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:8px;">
+                        ${params.approved ? "Ingresar y Rectificar Distribución" : "Ver Liquidación en el Portal"}
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 24px;text-align:center;">
+                <p style="margin:0;font-size:11px;line-height:1.5;color:#94a3b8;">
+                  Mensaje automático generado por el Sistema de Gestión de Liquidaciones · Unidad Ejecutora Provincial (UEP).
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const subject = params.approved
+    ? `[RECTIFICACIÓN AUTORIZADA] ${params.liquidationCode} - ${params.obraSocial} (${params.periodLabel})`
+    : `[RECTIFICACIÓN RECHAZADA] ${params.liquidationCode} - ${params.obraSocial} (${params.periodLabel})`;
+
+  const textLines = [
+    `${badgeText} - UNIDAD EJECUTORA PROVINCIAL (UEP)`,
+    "",
+    leadText,
+    "",
+    `Liquidación N°: ${params.liquidationCode}`,
+    `Establecimiento: ${params.hospitalName}`,
+    `Obra Social: ${params.obraSocial}`,
+    `Período: ${params.periodLabel}`,
+    `Motivo solicitado: ${params.motivoSolicitado}`,
+    ...(params.observacionAdmin?.trim()
+      ? [`Observación Administración: ${params.observacionAdmin.trim()}`]
+      : []),
+    `Resuelto por: ${params.resueltoPorNombre}`,
+    "",
+    `Ver en el Portal: ${portalUrl}`,
+  ];
+
+  return sendEmail({
+    to: params.to,
+    subject,
+    text: textLines.join("\n"),
+    html,
+  });
+}

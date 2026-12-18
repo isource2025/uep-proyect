@@ -17,6 +17,9 @@ function mapDbNotificationType(rawTipo: string): InAppNotificationType {
   if (t === "RECTIFICACION") return "RECTIFICACION";
   if (t === "DISTRIBUCION_COMPLETA") return "DISTRIBUCION_COMPLETA";
   if (t === "EN_PROCESO") return "EN_PROCESO";
+  if (t === "SOLICITUD_RECTIFICACION") return "SOLICITUD_RECTIFICACION";
+  if (t === "RECTIFICACION_AUTORIZADA") return "RECTIFICACION_AUTORIZADA";
+  if (t === "RECTIFICACION_RECHAZADA") return "RECTIFICACION_RECHAZADA";
   return "NUEVA_LIQUIDACION";
 }
 
@@ -112,7 +115,7 @@ export async function fetchInAppNotificationsAction(): Promise<InAppNotification
 
     const rows = await prisma.notificacion.findMany({
       where: {
-        audiencia: "UEP",
+        audiencia: isAdmin ? { in: ["UEP", "ADMIN"] } : "UEP",
       },
       orderBy: { createdAt: "desc" },
       take: 30,
@@ -130,7 +133,7 @@ export async function fetchInAppNotificationsAction(): Promise<InAppNotification
       return {
         id: n.id,
         liquidationId: n.liquidationId,
-        audience: "UEP",
+        audience: n.audiencia === "ADMIN" ? "ADMIN" : "UEP",
         type: mapDbNotificationType(n.tipo),
         title: n.titulo,
         subtitle,

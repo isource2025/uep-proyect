@@ -36,7 +36,11 @@ import {
   Bell,
   Sparkles,
 } from "lucide-react";
-import type { LiquidationNotificationHistoryItem } from "@/lib/notification-types";
+import type {
+  LiquidationNotificationHistoryItem,
+  LiquidationRectificationRequestItem,
+} from "@/lib/notification-types";
+import { cleanCuit, formatCuit } from "@/lib/hospital-mapping";
 import { SearchBar } from "@/components/search-bar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -54,6 +58,10 @@ import {
 import { getLiquidationStatusConfig, getLiquidationStatusBadge, isUserAdmin, isUserHospital, isUserReadOnlyAuditor } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { updateLiquidationDetails, updateLiquidationObservaciones, updateLiquidationExpediente, updateLiquidationNormaLegal, uploadDebitsFile, deleteDebitsFile, deleteDebitAttachment, notifyHospital, saveLiquidacionPersonalDistributions, finalizeHospitalDistributionAction, searchAgentsForLiquidationAction, syncLiquidationComprasFromErp, assignLiquidationToSelfAction, unassignLiquidationSelfAction } from "../actions";
+import {
+  requestHospitalRectificationAction,
+  resolveHospitalRectificationAction,
+} from "../rectification-actions";
 import { NotifyHospitalModal } from "@/components/notify-hospital-modal";
 import { NormaLegalModal } from "@/components/norma-legal-modal";
 import { NotificationAuditModal } from "@/components/notification-audit-modal";
@@ -89,6 +97,7 @@ interface LiquidationDetailClientProps {
   hospitals?: any[];
   notificationHistory?: LiquidationNotificationHistoryItem[];
   erpFcItems?: ErpFcItemRow[];
+  initialRectificationRequests?: LiquidationRectificationRequestItem[];
 }
 
 export default function LiquidationDetailClient({
@@ -103,6 +112,7 @@ export default function LiquidationDetailClient({
   hospitals = [],
   notificationHistory = [],
   erpFcItems = [],
+  initialRectificationRequests = [],
 }: LiquidationDetailClientProps) {
   const canLoadFromSisper = agentsPeriodOrigin === "current" || agentsPeriodOrigin === "previous";
   const router = useRouter();
@@ -267,6 +277,23 @@ export default function LiquidationDetailClient({
   const isLockedForLiquidationEdits = isHospitalUser || isReadOnlyAuditorOnly || (!isAdmin && wasNotifiedBefore) || isClosed || isDistributed;
   const [finalizingHospital, setFinalizingHospital] = useState(false);
   const [isFinalizeModalOpen, setIsFinalizeModalOpen] = useState(false);
+  const [rectificationRequests, setRectificationRequests] = useState<
+    LiquidationRectificationRequestItem[]
+  >(initialRectificationRequests);
+  const [isRequestRectModalOpen, setIsRequestRectModalOpen] = useState(false);
+  const [rectMotivoInput, setRectMotivoInput] = useState("");
+  const [submittingRectRequest, setSubmittingRectRequest] = useState(false);
+  const [resolvingRequestId, setResolvingRequestId] = useState<string | null>(null);
+  const [adminObsByRequestId, setAdminObsByRequestId] = useState<Record<string, string>>({});
+
+  const pendingRectificationRequests = useMemo(
+    () => rectificationRequests.filter((r) => r.estado === "PENDIENTE"),
+    [rectificationRequests]
+  );
+  const myPendingRectification = isHospitalUser ? pendingRectificationRequests[0] ?? null : null;
+  const myLatestRectification = isHospitalUser
+    ? rectificationRequests.find((r) => r.estado !== "EMITIDA_UEP") ?? null
+    : null;
 
   const mapDetailToEditable = (d: any) => {
     const totalFact = Math.max(0, Number(d.totalFacturado || 0));
@@ -1110,6 +1137,96 @@ export default function LiquidationDetailClient({
     }
   };
 
+  const handleSubmitHospitalRectificationRequest = async () => {
+    const cleanMotivo = rectMotivoInput.trim();
+    if (cleanMotivo.length < 5) {
+      setErrorMsg("Debe detallar el motivo de la solicitud (al menos 5 caracteres).");
+      return;
+    }
+    setSubmittingRectRequest(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await requestHospitalRectificationAction(liq.id, cleanMotivo);
+      if (res.error) {
+        setErrorMsg(res.error);
+        return;
+      }
+      if (res.request) {
+        setRectificationRequests((prev) => [res.request!, ...prev]);
+      }
+      setRectMotivoInput("");
+      setIsRequestRectModalOpen(false);
+      setSuccessMsg(
+        "Solicitud de rectificación enviada a Administración. Recibirá una notificación y un correo electrónico cuando sea resuelta."
+      );
+      router.refresh();
+    } catch {
+      setErrorMsg("Error al enviar la solicitud de rectificación.");
+    } finally {
+      setSubmittingRectRequest(false);
+    }
+  };
+
+  const handleResolveHospitalRectification = async (
+    requestId: string,
+    decision: "APROBADA" | "RECHAZADA"
+  ) => {
+    setResolvingRequestId(requestId);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const obs = (adminObsByRequestId[requestId] || "").trim();
+      const res = await resolveHospitalRectificationAction(requestId, decision, obs || undefined);
+      if (res.error) {
+        setErrorMsg(res.error);
+        return;
+      }
+
+      if (res.request) {
+        setRectificationRequests((prev) =>
+          prev.map((r) => (r.id === requestId ? res.request! : r))
+        );
+      }
+
+      if (decision === "APROBADA" && res.request) {
+        const targetCuitClean = cleanCuit(res.request.hospitalCuit);
+        setLiq((prev: any) => ({
+          ...prev,
+          status: res.newStatus || prev.status,
+          details: (prev.details || []).map((d: any) => {
+            const detCuit = cleanCuit(d.cuit || d.hospital?.cuit);
+            if (targetCuitClean && detCuit === targetCuitClean) {
+              return {
+                ...d,
+                distribucionFinalizadaAt: null,
+                distribucionFinalizadaPorId: null,
+              };
+            }
+            return d;
+          }),
+        }));
+      }
+
+      const emailNote = res.emailWarning
+        ? ` (${res.emailWarning})`
+        : res.emailSent
+        ? " Se notificó en el portal y por correo electrónico al establecimiento."
+        : " Se notificó en el portal al establecimiento.";
+
+      setSuccessMsg(
+        decision === "APROBADA"
+          ? `Rectificación autorizada para ${res.request?.hospitalNombre || "el hospital"}.${emailNote}`
+          : `Solicitud de rectificación rechazada para ${res.request?.hospitalNombre || "el hospital"}.${emailNote}`
+      );
+      router.refresh();
+    } catch {
+      setErrorMsg("Error al resolver la solicitud de rectificación.");
+    } finally {
+      setResolvingRequestId(null);
+    }
+  };
+
   const handleAssignToSelf = async () => {
     if (assigningSelf || goingBack) return;
     setAssigningSelf(true);
@@ -1831,27 +1948,204 @@ export default function LiquidationDetailClient({
       )}
 
       {(isDistributed || isHospitalFinalized) && (
-        <div className="rounded-lg border border-teal-500/30 bg-teal-500/10 p-3.5 text-xs text-teal-800 dark:text-teal-200 flex items-start gap-2.5 shadow-xs animate-fade-in">
-          <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-bold">
-              {isHospitalUser ? "Distribución Finalizada (DISTRIBUIDO)" : "Liquidación Distribuida"}
+        <div className="rounded-lg border border-teal-500/30 bg-teal-500/10 p-3.5 text-xs text-teal-800 dark:text-teal-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs animate-fade-in">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="font-bold">
+                {isHospitalUser ? "Distribución Finalizada (DISTRIBUIDO)" : "Liquidación Distribuida"}
+              </p>
+              <p className="text-3xs text-muted-foreground mt-0.5 leading-relaxed break-words">
+                {isHospitalUser
+                  ? `Su establecimiento finalizó la distribución de fondos${
+                      hospitalFinalizedAt
+                        ? ` el ${new Date(hospitalFinalizedAt).toLocaleString("es-AR", {
+                            day: "2-digit",
+                            month: "2-digit",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}`
+                        : ""
+                    }. Ya puede descargar su Reporte Distribuido desde la cabecera.`
+                  : "Esta liquidación ya ha sido distribuida por los establecimientos de salud. No admite modificaciones ni nuevas notificaciones."}
+              </p>
+            </div>
+          </div>
+
+          {isHospitalUser && !isClosed && !myPendingRectification && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRectMotivoInput("");
+                setIsRequestRectModalOpen(true);
+              }}
+              className="w-full sm:w-auto shrink-0 border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold gap-1.5 text-xs h-8.5 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span>Solicitar Rectificación</span>
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* ESTADO DE SOLICITUD DE RECTIFICACIÓN PARA EL HOSPITAL */}
+      {isHospitalUser && myPendingRectification && (
+        <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5 shadow-xs">
+          <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 space-y-1">
+            <p className="font-bold">Solicitud de rectificación pendiente de autorización</p>
+            <p className="text-3xs text-muted-foreground leading-relaxed break-words">
+              Enviada el{" "}
+              {new Date(myPendingRectification.solicitadoAt).toLocaleString("es-AR", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+              . Una vez que un Administrador la autorice, recibirá un aviso y podrá modificar Honorarios y Sobreasignaciones.
             </p>
-            <p className="text-3xs text-muted-foreground mt-0.5 leading-relaxed">
-              {isHospitalUser
-                ? `Su establecimiento finalizó la distribución de fondos${
-                    hospitalFinalizedAt
-                      ? ` el ${new Date(hospitalFinalizedAt).toLocaleString("es-AR", {
+            <p className="text-3xs text-foreground bg-background/70 border border-amber-500/25 rounded-md px-2.5 py-1.5 break-words">
+              <strong>Motivo enviado:</strong> {myPendingRectification.motivo}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isHospitalUser && !isHospitalFinalized && myLatestRectification?.estado === "APROBADA" && (
+        <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-3.5 text-xs text-blue-800 dark:text-blue-200 flex items-start gap-2.5 shadow-xs">
+          <CheckCircle2 className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-bold">Rectificación autorizada por Administración</p>
+            <p className="text-3xs text-muted-foreground leading-relaxed break-words">
+              Ya puede modificar la carga de Honorarios y Sobreasignaciones. Al terminar, vuelva a presionar <strong>Finalizar Distribución</strong>.
+              {myLatestRectification.observacionAdmin
+                ? ` · Observación: ${myLatestRectification.observacionAdmin}`
+                : ""}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {isHospitalUser && isHospitalFinalized && !myPendingRectification && myLatestRectification?.estado === "RECHAZADA" && (
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5 shadow-xs">
+          <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-bold">Última solicitud de rectificación rechazada</p>
+            <p className="text-3xs text-muted-foreground leading-relaxed break-words">
+              Resuelta por {myLatestRectification.resueltoPorNombre || "Administración"}
+              {myLatestRectification.observacionAdmin
+                ? `: "${myLatestRectification.observacionAdmin}"`
+                : "."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* PANEL DE AUTORIZACIÓN DE RECTIFICACIONES PENDIENTES (SOLO ADMINISTRADOR) */}
+      {isAdmin && !isHospitalUser && pendingRectificationRequests.length > 0 && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <h3 className="text-xs sm:text-sm font-extrabold">
+                Solicitudes de Rectificación de Hospitales ({pendingRectificationRequests.length})
+              </h3>
+            </div>
+            <span className="text-3xs text-muted-foreground">
+              Solo Administradores pueden autorizar o rechazar
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {pendingRectificationRequests.map((req) => {
+              const isResolvingThis = resolvingRequestId === req.id;
+              return (
+                <div
+                  key={req.id}
+                  className="rounded-lg border border-amber-500/30 bg-card p-3.5 space-y-3 shadow-2xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs sm:text-sm font-bold text-foreground break-words">
+                        {req.hospitalNombre}
+                      </p>
+                      <p className="text-3xs text-muted-foreground font-mono">
+                        CUIT: {formatCuit(req.hospitalCuit)} &bull; Solicitó: {req.solicitadoPorNombre || "Hospital"} &bull;{" "}
+                        {new Date(req.solicitadoAt).toLocaleString("es-AR", {
                           day: "2-digit",
                           month: "2-digit",
                           year: "numeric",
                           hour: "2-digit",
                           minute: "2-digit",
-                        })}`
-                      : ""
-                  }. Ya puede descargar su Reporte Distribuido desde la cabecera.`
-                : "Esta liquidación ya ha sido distribuida por los establecimientos de salud. No admite modificaciones ni nuevas notificaciones."}
-            </p>
+                        })}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center self-start px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 shrink-0">
+                      Pendiente de autorización
+                    </span>
+                  </div>
+
+                  <div className="rounded-md border border-border bg-muted/40 p-2.5 text-xs text-foreground break-words">
+                    <span className="text-3xs font-bold uppercase tracking-wider text-muted-foreground block mb-0.5">
+                      Motivo informado por el hospital:
+                    </span>
+                    {req.motivo}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <Input
+                      type="text"
+                      value={adminObsByRequestId[req.id] || ""}
+                      onChange={(e) =>
+                        setAdminObsByRequestId((prev) => ({
+                          ...prev,
+                          [req.id]: e.target.value,
+                        }))
+                      }
+                      disabled={resolvingRequestId !== null}
+                      placeholder="Observación o respuesta para el hospital (opcional)..."
+                      className="h-9 text-xs bg-background border-border flex-1 min-w-0"
+                    />
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={resolvingRequestId !== null || isClosed}
+                        onClick={() => handleResolveHospitalRectification(req.id, "RECHAZADA")}
+                        className="w-full sm:w-auto h-9 border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold gap-1.5 text-xs cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5 shrink-0" />
+                        <span>Rechazar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={resolvingRequestId !== null || isClosed}
+                        onClick={() => handleResolveHospitalRectification(req.id, "APROBADA")}
+                        className="w-full sm:w-auto h-9 bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 text-xs cursor-pointer"
+                      >
+                        {isResolvingThis ? (
+                          <>
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+                            <span>Procesando...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>Autorizar Rectificación</span>
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -3793,10 +4087,28 @@ export default function LiquidationDetailClient({
         )}
 
         {isHospitalUser && isHospitalFinalized && (
-          <span className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-500/35 bg-teal-500/10 px-4 h-9 text-xs font-bold text-teal-700 dark:text-teal-300 w-full sm:w-auto">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            Distribución Finalizada (DISTRIBUIDO)
-          </span>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+            {!isClosed && !myPendingRectification && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setRectMotivoInput("");
+                  setIsRequestRectModalOpen(true);
+                }}
+                className="w-full sm:w-auto border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold gap-1.5 px-4 h-9 cursor-pointer text-xs"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>Solicitar Rectificación</span>
+              </Button>
+            )}
+            <span className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-500/35 bg-teal-500/10 px-4 h-9 text-xs font-bold text-teal-700 dark:text-teal-300 w-full sm:w-auto">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {myPendingRectification
+                ? "Rectificación Solicitada (Pendiente)"
+                : "Distribución Finalizada (DISTRIBUIDO)"}
+            </span>
+          </div>
         )}
 
         {!isLockedForLiquidationEdits && (
@@ -3855,6 +4167,7 @@ export default function LiquidationDetailClient({
           liquidationCode={formatLiquidationCode(liq)}
           clientName={liq.rc?.cliente?.nombre}
           initialHistory={notificationHistory}
+          initialRectifications={rectificationRequests}
         />
       )}
 
@@ -3882,6 +4195,74 @@ export default function LiquidationDetailClient({
             onApply={handleApplyImportedHospitalDetails}
           />
         </>
+      )}
+
+      {/* MODAL PARA SOLICITAR RECTIFICACIÓN DE DISTRIBUCIÓN (HOSPITAL) */}
+      {isHospitalUser && (
+        <Dialog open={isRequestRectModalOpen} onOpenChange={setIsRequestRectModalOpen}>
+          <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-xl border-border bg-card p-5 sm:p-6">
+            <DialogHeader className="space-y-1.5 text-left">
+              <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold text-foreground">
+                <RefreshCw className="h-5 w-5 text-amber-500 shrink-0" />
+                <span>Solicitar Rectificación</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
+                Indicá el motivo por el cual necesitás modificar la distribución de <strong>{formatLiquidationCode(liq)}</strong>. La solicitud será enviada a los Administradores de UEP para su autorización.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-2 py-2">
+              <Label htmlFor="rect-motivo-textarea" className="text-xs font-semibold text-foreground">
+                Motivo de la rectificación *
+              </Label>
+              <textarea
+                id="rect-motivo-textarea"
+                rows={4}
+                maxLength={500}
+                disabled={submittingRectRequest}
+                value={rectMotivoInput}
+                onChange={(e) => setRectMotivoInput(e.target.value)}
+                placeholder="Ej.: Error en el importe cargado de Honorarios del profesional..."
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-none"
+              />
+              <p className="text-[11px] text-muted-foreground text-right">
+                {rectMotivoInput.trim().length}/500 caracteres
+              </p>
+            </div>
+
+            <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsRequestRectModalOpen(false)}
+                disabled={submittingRectRequest}
+                className="w-full sm:w-auto cursor-pointer"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSubmitHospitalRectificationRequest}
+                disabled={submittingRectRequest || rectMotivoInput.trim().length < 5}
+                className="w-full sm:w-auto bg-amber-600 hover:bg-amber-500 text-white font-bold gap-1.5 cursor-pointer"
+              >
+                {submittingRectRequest ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    Enviando...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    Enviar Solicitud
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* MODAL DE CONFIRMACIÓN: FINALIZAR DISTRIBUCIÓN DEL HOSPITAL */}

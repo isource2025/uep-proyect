@@ -2,9 +2,28 @@ export type InAppNotificationType =
   | "NUEVA_LIQUIDACION"
   | "RECTIFICACION"
   | "EN_PROCESO"
-  | "DISTRIBUCION_COMPLETA";
+  | "DISTRIBUCION_COMPLETA"
+  | "SOLICITUD_RECTIFICACION"
+  | "RECTIFICACION_AUTORIZADA"
+  | "RECTIFICACION_RECHAZADA";
 
-export type InAppNotificationAudience = "HOSPITAL" | "UEP";
+export type InAppNotificationAudience = "HOSPITAL" | "UEP" | "ADMIN";
+
+export interface LiquidationRectificationRequestItem {
+  id: string;
+  liquidationId: number;
+  hospitalCuit: string;
+  hospitalNombre: string;
+  motivo: string;
+  estado: "PENDIENTE" | "APROBADA" | "RECHAZADA" | "EMITIDA_UEP";
+  solicitadoPorId?: number | null;
+  solicitadoPorNombre?: string | null;
+  solicitadoAt: string;
+  resueltoPorId?: number | null;
+  resueltoPorNombre?: string | null;
+  resueltoAt?: string | null;
+  observacionAdmin?: string | null;
+}
 
 export interface InAppNotificationItem {
   id: string;

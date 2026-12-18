@@ -228,6 +228,7 @@ model Liquidacion {
   personalDistributions LiquidacionPersonal[]
   attachments    Adjunto[]
   notificaciones Notificacion[]
+  rectificaciones LiquidacionRectificacion[]
 
   @@index([consolidacionId])
 }
@@ -435,4 +436,25 @@ model NotificacionLectura {
 
   @@unique([notificacionId, userId])
   @@index([userId, leidaAt])
+}
+
+model LiquidacionRectificacion {
+  id                  String      @id @default(cuid()) @db.NVarChar(30)
+  liquidationId       Int
+  liquidation         Liquidacion @relation(fields: [liquidationId], references: [id], onDelete: Cascade)
+  hospitalCuit        String      @db.VarChar(11)
+  hospitalNombre      String      @db.NVarChar(150)
+  motivo              String      @db.NVarChar(500)
+  estado              String      @default("PENDIENTE") @db.VarChar(20)
+  solicitadoPorId     Int?
+  solicitadoPorNombre String?     @db.NVarChar(120)
+  solicitadoAt        DateTime    @default(now())
+  resueltoPorId       Int?
+  resueltoPorNombre   String?     @db.NVarChar(120)
+  resueltoAt          DateTime?
+  observacionAdmin    String?     @db.NVarChar(500)
+
+  @@index([liquidationId, estado])
+  @@index([hospitalCuit, estado])
+  @@map("LiquidacionRectificacion")
 }

@@ -15,9 +15,12 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Scale,
   Search,
   Sparkles,
@@ -96,6 +99,7 @@ export function RgaAssistantModal({
   const [mergeMode, setMergeMode] = useState<HospitalImportMergeMode>(
     existingDetailsCount > 0 ? "APPEND" : "REPLACE"
   );
+  const [showGuide, setShowGuide] = useState(true);
 
   const validProviders = useMemo(
     () => providers.filter((p) => cleanCuit(p.cuit).length === 11),
@@ -286,10 +290,107 @@ export function RgaAssistantModal({
           </DialogDescription>
         </DialogHeader>
 
+        {/* Modo de uso (Guía rápida desplegable) */}
+        <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowGuide((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-indigo-500/[0.06] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <BookOpen className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span className="text-xs font-bold text-foreground">
+                Modo de uso del Asistente RGA
+              </span>
+              <span className="rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                Guía rápida en 4 pasos
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
+              <span className="hidden sm:inline">{showGuide ? "Ocultar" : "Ver guía"}</span>
+              {showGuide ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </span>
+          </button>
+
+          {showGuide && (
+            <div className="border-t border-indigo-500/20 px-3.5 py-3 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white text-[10px] font-extrabold shrink-0">
+                      1
+                    </span>
+                    <span className="text-[11px] font-bold text-foreground">
+                      Elegí el Hospital
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug break-words">
+                    Cada fila trae el legajo y el texto del ERP. Verificá el proveedor sugerido o elegí el correcto en el desplegable{" "}
+                    <span className="text-foreground font-medium">(podés filtrar por nombre o CUIT arriba)</span>.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white text-[10px] font-extrabold shrink-0">
+                      2
+                    </span>
+                    <span className="text-[11px] font-bold text-foreground">
+                      Confirmá los renglones
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug break-words">
+                    Tildá <strong className="text-foreground">Conf.</strong> en cada fila revisada (al elegir manualmente se marca sola), o presioná{" "}
+                    <strong className="text-foreground">Confirmar sugeridos</strong> si ya están correctos.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white text-[10px] font-extrabold shrink-0">
+                      3
+                    </span>
+                    <span className="text-[11px] font-bold text-foreground">
+                      GA y Hon. Jurídicos
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug break-words">
+                    Verificá el <strong className="text-foreground">GA (%)</strong>. Si corresponde descontar{" "}
+                    <strong className="text-foreground">Hon. Jurídicos RGA</strong>, aplicá un % general o ingresá el importe en cada fila.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/70 bg-background/80 p-2.5 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-zinc-950 text-[10px] font-extrabold shrink-0">
+                      4
+                    </span>
+                    <span className="text-[11px] font-bold text-foreground">
+                      Controlá y cargá
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground leading-snug break-words">
+                    Chequeá que <strong className="text-foreground">Diferencia Bruto vs RC</strong> cuadre y hacé clic en{" "}
+                    <strong className="text-foreground">Cargar renglones</strong>. Luego guardá la planilla principal.
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-muted-foreground leading-snug break-words">
+                <strong className="text-foreground">Tip:</strong> Solo se importan las filas tildadas en verde (<strong className="text-emerald-600 dark:text-emerald-400">Conf.</strong>). Las filas sin confirmar quedan fuera y podés editar cualquier monto luego en la planilla antes de guardar.
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Controls Bar */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 rounded-xl border border-border bg-muted/25 p-3">
           <div className="flex flex-wrap items-end gap-3">
-            <div className="space-y-1">
+            <div className="space-y-1 w-full sm:w-auto">
               <Label className="text-3xs uppercase font-bold text-muted-foreground flex items-center gap-1">
                 <Search className="h-3 w-3" />
                 Filtrar lista de proveedores
@@ -299,7 +400,7 @@ export function RgaAssistantModal({
                 value={providerFilter}
                 onChange={(e) => setProviderFilter(e.target.value)}
                 placeholder="Ej. Escuela, Billinghurst, CUIT..."
-                className="h-8 w-56 text-xs bg-background"
+                className="h-8 w-full sm:w-56 text-xs bg-background"
               />
             </div>
 

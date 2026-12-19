@@ -727,7 +727,9 @@ export async function downloadConsolidatedTgpWorkbook(
 }
 
 /**
- * Genera la Planilla Unificada SISPER del lote consolidado (todos los agentes de todos los hospitales).
+ * Genera la Planilla Unificada SISPER del lote consolidado en el formato exacto de importación:
+ * 1 sola hoja con 2 columnas (DNI | MONTO), encabezados en Fila 1, datos agrupados por DNI desde Fila 2
+ * (sin título superior ni fila de totales para importación directa en SISPER).
  */
 export async function buildConsolidatedSisperWorkbook(
   batch: ConsolidationBatchData
@@ -739,104 +741,48 @@ export async function buildConsolidatedSisperWorkbook(
   const periodTitle = batch.descripcion || `${MONTH_LONG[batch.mes - 1] || batch.mes} ${batch.anio}`;
   const isDraft = batch.id === null;
 
-  const ws = setupLandscapeSheet(wb, "Planilla SISPER");
-  ws.mergeCells("A1:I1");
-  const title = ws.getCell("A1");
-  title.value = `PLANILLA CONSOLIDADA SISPER - ${periodTitle.toUpperCase()}${isDraft ? " (BORRADOR)" : ""}`;
-  title.font = { name: "Arial", size: 12, bold: true, color: { argb: "FFFFFFFF" } };
-  title.fill = TITLE_FILL;
-  title.alignment = { horizontal: "center", vertical: "middle" };
-  ws.getRow(1).height = 26;
+  const ws = wb.addWorksheet("Planilla SISPER");
 
-  const hRow = ws.getRow(3);
-  hRow.values = [
-    "DNI",
-    "CUIL",
-    "APELLIDO Y NOMBRE",
-    "ESTABLECIMIENTO SANITARIO",
-    "CONCEPTO",
-    "OBRA SOCIAL",
-    "LIQUIDACIÓN N°",
-    "N° EXPTE",
-    "IMPORTE ($)",
-  ];
-  hRow.height = 22;
-  styleRangeRow(hRow, 1, 9, {
-    font: { name: "Arial", size: 9, bold: true },
-    fill: SUBHEADER_FILL,
-    border: THIN_BORDER,
-    alignment: { horizontal: "center", vertical: "middle" },
-  });
+  // Fila 1: encabezados limpios (DNI | MONTO)
+  const hRow = ws.getRow(1);
+  hRow.values = ["DNI", "MONTO"];
+  hRow.font = { name: "Arial", size: 10, bold: true };
+  hRow.alignment = { horizontal: "center", vertical: "middle" };
 
-  const allAgents = batch.liquidaciones
-    .flatMap((l) => l.agentRows)
-    .sort(
-      (a, b) =>
-        a.establecimiento.localeCompare(b.establecimiento, "es") ||
-        a.nombre.localeCompare(b.nombre, "es")
-    );
-
-  let nextRow = 4;
-  let totalImp = 0;
-
-  for (const ag of allAgents) {
-    totalImp = round2(totalImp + ag.importe);
-    const row = ws.getRow(nextRow++);
-    row.values = [
-      ag.dni,
-      ag.cuil,
-      ag.nombre,
-      ag.establecimiento,
-      ag.concepto,
-      ag.obraSocialSigla,
-      ag.liquidationLabel,
-      ag.expediente,
-      ag.importe,
-    ];
-    row.height = 19;
-    styleRangeRow(row, 1, 9, {
-      font: { name: "Arial", size: 9 },
-      border: THIN_BORDER,
-      alignment: { vertical: "middle" },
-    });
-    row.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
-    row.getCell(2).alignment = { horizontal: "center", vertical: "middle" };
-    row.getCell(9).numFmt = ACCOUNTING_FMT;
-    row.getCell(9).alignment = { horizontal: "right", vertical: "middle" };
+  // Agrupar por DNI normalizado (solo dígitos) sumando todos los conceptos y liquidaciones del lote
+  const montoByDni = new Map<string, number>();
+  for (const liq of batch.liquidaciones) {
+    for (const ag of liq.agentRows) {
+      const imp = round2(Number(ag.importe || 0));
+      if (imp <= 0) continue;
+      const cleanDni = String(ag.dni || "").replace(/\D/g, "");
+      if (!cleanDni) continue;
+      montoByDni.set(cleanDni, round2((montoByDni.get(cleanDni) || 0) + imp));
+    }
   }
 
-  const totRow = ws.getRow(nextRow);
-  totRow.values = [
-    "TOTAL GENERAL",
-    `${allAgents.length} reg.`,
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    totalImp,
-  ];
-  totRow.height = 22;
-  styleRangeRow(totRow, 1, 9, {
-    font: { name: "Arial", size: 9, bold: true },
-    fill: TOTAL_FILL,
-    border: TOTAL_BORDER,
-    alignment: { vertical: "middle" },
+  const sortedRows = Array.from(montoByDni.entries()).sort(([dniA], [dniB]) => {
+    const nA = Number(dniA);
+    const nB = Number(dniB);
+    if (Number.isFinite(nA) && Number.isFinite(nB) && nA !== nB) return nA - nB;
+    return dniA.localeCompare(dniB);
   });
-  totRow.getCell(9).numFmt = ACCOUNTING_FMT;
-  totRow.getCell(9).alignment = { horizontal: "right", vertical: "middle" };
+
+  // Desde Fila 2: datos puros sin fila de total
+  let nextRow = 2;
+  for (const [dniStr, monto] of sortedRows) {
+    const row = ws.getRow(nextRow++);
+    const dniNum = /^\d+$/.test(dniStr) && Number.isSafeInteger(Number(dniStr)) ? Number(dniStr) : dniStr;
+    row.values = [dniNum, monto];
+    row.font = { name: "Arial", size: 10 };
+    row.getCell(1).alignment = { horizontal: "right", vertical: "middle" };
+    row.getCell(2).numFmt = "0.00";
+    row.getCell(2).alignment = { horizontal: "right", vertical: "middle" };
+  }
 
   ws.columns = [
-    { width: 12 },
+    { width: 14 },
     { width: 16 },
-    { width: 32 },
-    { width: 36 },
-    { width: 24 },
-    { width: 22 },
-    { width: 34 },
-    { width: 18 },
-    { width: 18 },
   ];
 
   const fileName = `Consolidado_SISPER_${sanitizeFileSlug(periodTitle)}${isDraft ? "_BORRADOR" : ""}.xlsx`;

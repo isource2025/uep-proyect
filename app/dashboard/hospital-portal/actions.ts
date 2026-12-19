@@ -54,15 +54,30 @@ export async function bulkSaveDistributions(
 
     const netoFinalLimit = details.reduce((sum, d) => sum + Number(d.netoAPagar), 0);
 
-    // 2. Validate total distributed amount & exclusivity (Honorarios OR Sobreasignaciones)
-    const hasBoth = distributions.some(
-      (d) => Number(d.honorarios || 0) > 0 && Number(d.sobreasignaciones || 0) > 0
-    );
-
-    if (hasBoth) {
-      return {
-        error: "Regla de validación: Un profesional solo puede percibir Honorarios o Sobreasignación, no ambos conceptos simultáneamente.",
-      };
+    // 2. Validate negative amounts & strict exclusivity (Honorarios OR Sobreasignaciones, never both)
+    const conceptByAgent = new Map<number, "HON" | "SOB">();
+    for (const d of distributions) {
+      const hon = Number(d.honorarios || 0);
+      const sob = Number(d.sobreasignaciones || 0);
+      const gas = Number(d.gastos || 0);
+      if (hon < 0 || sob < 0 || gas < 0) {
+        return { error: "No se permiten importes negativos en la distribución." };
+      }
+      if (hon > 0 && sob > 0) {
+        return {
+          error: "Regla de validación: Un profesional solo puede percibir Honorarios o Sobreasignación, no ambos conceptos simultáneamente.",
+        };
+      }
+      if (hon > 0 || sob > 0) {
+        const currentConcept: "HON" | "SOB" = hon > 0 ? "HON" : "SOB";
+        const prevConcept = conceptByAgent.get(d.agentId);
+        if (prevConcept && prevConcept !== currentConcept) {
+          return {
+            error: "Regla de validación: Un profesional solo puede percibir Honorarios o Sobreasignación, no ambos conceptos simultáneamente.",
+          };
+        }
+        conceptByAgent.set(d.agentId, currentConcept);
+      }
     }
 
     const totalRequested = distributions.reduce(

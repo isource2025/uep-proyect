@@ -579,6 +579,11 @@ export function parseBulkDistributionMatrix(
       if (honAmt.valid && sobAmt.valid && honAmt.value <= 0 && sobAmt.value <= 0) {
         errors.push("Honorarios y Sobreasignación no pueden ser ambos $ 0");
       }
+      if (honAmt.valid && sobAmt.valid && honAmt.value > 0 && sobAmt.value > 0) {
+        errors.push(
+          "No se puede asignar Honorarios y Sobreasignación simultáneamente al mismo agente (deje un solo concepto)"
+        );
+      }
 
       parsedRows.push({
         rowNumber,

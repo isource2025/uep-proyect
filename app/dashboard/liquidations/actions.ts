@@ -2286,21 +2286,32 @@ export async function saveLiquidacionPersonalDistributions(
     const isAdmin = isUserAdmin(sessionUser?.role);
 
     // Validation: An agent can receive EITHER Honorarios OR Sobreasignacion, but NOT both, and no negatives
-    const invalidNegative = distributions.find(
-      (d) => Number(d.honorarios || 0) < 0 || Number(d.sobreasignacion || 0) < 0
-    );
-    if (invalidNegative) {
-      return { error: "No se permiten importes negativos en Honorarios o Sobreasignación." };
-    }
+    const round2Check = (num: any) => Math.round((Number(num) || 0) * 100) / 100;
+    const conceptByCuil = new Map<string, "HON" | "SOB">();
 
-    const invalidExclusivity = distributions.find(
-      (d) => Number(d.honorarios || 0) > 0 && Number(d.sobreasignacion || 0) > 0
-    );
-
-    if (invalidExclusivity) {
-      return {
-        error: "Regla de validación: Un profesional solo puede percibir Honorarios o Sobreasignación, no ambos conceptos simultáneamente.",
-      };
+    for (const d of distributions) {
+      const honVal = round2Check(d.honorarios);
+      const sobVal = round2Check(d.sobreasignacion);
+      if (honVal < 0 || sobVal < 0) {
+        return { error: "No se permiten importes negativos en Honorarios o Sobreasignación." };
+      }
+      if (honVal > 0 && sobVal > 0) {
+        return {
+          error: "Regla de validación: Un profesional solo puede percibir Honorarios o Sobreasignación, no ambos conceptos simultáneamente.",
+        };
+      }
+      const rawId = d.cuil || d.idAgente;
+      const cleanDigits = rawId ? String(rawId).replace(/[^\d]/g, "") : "";
+      if (cleanDigits && (honVal > 0 || sobVal > 0)) {
+        const currentConcept: "HON" | "SOB" = honVal > 0 ? "HON" : "SOB";
+        const prevConcept = conceptByCuil.get(cleanDigits);
+        if (prevConcept && prevConcept !== currentConcept) {
+          return {
+            error: `Regla de validación: El agente con CUIL ${cleanDigits} tiene cargados Honorarios y Sobreasignación en simultáneo. Debe elegir un solo concepto por profesional.`,
+          };
+        }
+        conceptByCuil.set(cleanDigits, currentConcept);
+      }
     }
 
     const resolvedUserEmpresaId = sessionUser
@@ -2523,7 +2534,22 @@ export async function saveLiquidacionPersonalDistributions(
         const honNum = round2(d.honorarios);
         const sobrNum = round2(d.sobreasignacion);
 
+        if (honNum > 0 && sobrNum > 0) {
+          throw new Error(
+            "Regla de validación: Un profesional solo puede percibir Honorarios o Sobreasignación, no ambos conceptos simultáneamente."
+          );
+        }
+
         if (honNum > 0 || sobrNum > 0) {
+          const prev = validRowsMap.get(cleanDigits);
+          if (
+            prev &&
+            ((prev.honorarios > 0 && sobrNum > 0) || (prev.sobreasignacion > 0 && honNum > 0))
+          ) {
+            throw new Error(
+              `Regla de validación: El agente con CUIL ${cleanDigits} tiene Honorarios y Sobreasignación simultáneamente.`
+            );
+          }
           validRowsMap.set(cleanDigits, {
             idLiquidacion: liquidationId,
             idAgente: cuilBigInt,

@@ -567,9 +567,43 @@ export default function LiquidationDetailClient({
       sobreasignaciones: Math.max(0, round2Local(Number(r.sobreasignaciones || 0))),
     }));
 
+    const invalidIncoming = mappedIncoming.find(
+      (r) => r.honorarios > 0 && r.sobreasignaciones > 0
+    );
+    if (invalidIncoming) {
+      setErrorMsg(
+        `Regla de validación: ${invalidIncoming.nombre || "Un agente"} tiene cargados Honorarios y Sobreasignación en simultáneo. Solo se permite un concepto por agente.`
+      );
+      return;
+    }
+
     if (mode === "REPLACE") {
       setAgentDistRows(mappedIncoming);
     } else {
+      const conflicts: string[] = [];
+      for (const inc of mappedIncoming) {
+        const incKey = normalizeKey(inc.cuil || inc.agentId);
+        const cur = agentDistRows.find(
+          (r) => normalizeKey(r.cuil || r.agentId) === incKey
+        );
+        if (cur) {
+          const nextHon = round2Local(Number(cur.honorarios || 0) + inc.honorarios);
+          const nextSob = round2Local(Number(cur.sobreasignaciones || 0) + inc.sobreasignaciones);
+          if (nextHon > 0 && nextSob > 0) {
+            conflicts.push(inc.nombre || cur.nombre || incKey);
+          }
+        }
+      }
+
+      if (conflicts.length > 0) {
+        setErrorMsg(
+          `No se aplicó la carga masiva: ${conflicts.slice(0, 3).join(", ")}${
+            conflicts.length > 3 ? ` y ${conflicts.length - 3} más` : ""
+          } quedarían con Honorarios y Sobreasignación simultáneos. Usá el modo "Reemplazar" o dejá un solo concepto por agente.`
+        );
+        return;
+      }
+
       setAgentDistRows((prev) => {
         const next = [...prev];
         for (const inc of mappedIncoming) {

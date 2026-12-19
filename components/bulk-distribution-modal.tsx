@@ -342,7 +342,22 @@ export function BulkDistributionModal({
       }
     }
 
-    const validAgents = Array.from(validByCuil.values());
+    const validAgents: PreviewValidAgentItem[] = [];
+    for (const item of validByCuil.values()) {
+      if (item.honorarios > 0 && item.sobreasignaciones > 0) {
+        errors.push({
+          key: `conflict-${item.agent.cuil || item.agent.id}`,
+          rowNumber: item.sourceRowNumbers[0] || 0,
+          rawDoc: item.agent.cuil || item.agent.idAgente || item.agent.nombre,
+          normalizedDoc: item.agent.cuil || item.agent.idAgente || "",
+          honorarios: item.honorarios,
+          sobreasignaciones: item.sobreasignaciones,
+          reason: `Conflicto de conceptos (${item.agent.nombre}, filas ${item.sourceRowNumbers.join(", ")}): un agente solo puede percibir Honorarios o Sobreasignación, no ambos simultáneamente.`,
+        });
+      } else {
+        validAgents.push(item);
+      }
+    }
     const ambiguousItems = Array.from(ambiguousByDoc.values());
 
     const batchHonorarios = round2(validAgents.reduce((s, v) => s + v.honorarios, 0));

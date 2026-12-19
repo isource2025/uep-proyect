@@ -35,13 +35,16 @@ import {
   Landmark,
   Layers,
   Lock,
+  Mail,
   RefreshCw,
+  Send,
   ShieldAlert,
   User,
 } from "lucide-react";
 import {
   closeConsolidationBatchAction,
   fetchConsolidationWorkspaceAction,
+  sendConsolidatedSisperEmailAction,
 } from "./actions";
 import {
   downloadAnnualTgpWorkbook,
@@ -101,6 +104,7 @@ interface ConsolidationClientProps {
   initialError?: string;
   canClosePeriod?: boolean;
   initialTab?: "BANDEJA" | "HISTORIAL";
+  defaultSisperEmail?: string;
 }
 
 export function ConsolidationClient({
@@ -108,6 +112,7 @@ export function ConsolidationClient({
   initialError,
   canClosePeriod = true,
   initialTab = "BANDEJA",
+  defaultSisperEmail = "",
 }: ConsolidationClientProps) {
   const now = new Date();
   const defaultYear = now.getFullYear();
@@ -141,6 +146,82 @@ export function ConsolidationClient({
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>(initialError || "");
   const [successMsg, setSuccessMsg] = useState<string>("");
+
+  // Modal de envío de Nómina SISPER por correo (destinatario manual)
+  const [sisperMailBatch, setSisperMailBatch] = useState<ConsolidationBatchData | null>(null);
+  const [sisperMailTo, setSisperMailTo] = useState<string>(defaultSisperEmail);
+  const [sisperMailSubject, setSisperMailSubject] = useState<string>("");
+  const [sisperMailMessage, setSisperMailMessage] = useState<string>("");
+  const [sisperMailError, setSisperMailError] = useState<string>("");
+  const [sendingSisperMail, setSendingSisperMail] = useState(false);
+
+  const openSisperMailModal = (targetBatch: ConsolidationBatchData) => {
+    const label = targetBatch.descripcion || `${MONTHS[targetBatch.mes - 1]} ${targetBatch.anio}`;
+    setSisperMailBatch(targetBatch);
+    setSisperMailTo((prev) => prev || defaultSisperEmail);
+    setSisperMailSubject(`Nómina Consolidada SISPER - ${label}`);
+    setSisperMailMessage(
+      `Buenos días,\n\nRemitimos adjunta la nómina consolidada correspondiente a ${label} para su incorporación en SISPER (formato 2 columnas: DNI y MONTO agrupado por agente).\n\nSaludos cordiales,\nUnidad Ejecutora Provincial (UEP)`
+    );
+    setSisperMailError("");
+  };
+
+  const sisperBatchStats = useMemo(() => {
+    if (!sisperMailBatch) return { uniqueDnis: 0, totalMonto: 0 };
+    const byDni = new Map<string, number>();
+    for (const liq of sisperMailBatch.liquidaciones) {
+      for (const ag of liq.agentRows) {
+        const imp = round2(Number(ag.importe || 0));
+        if (imp <= 0) continue;
+        const cleanDni = String(ag.dni || "").replace(/\D/g, "");
+        if (!cleanDni) continue;
+        byDni.set(cleanDni, round2((byDni.get(cleanDni) || 0) + imp));
+      }
+    }
+    const totalMonto = round2(
+      Array.from(byDni.values()).reduce((sum, v) => sum + v, 0)
+    );
+    return { uniqueDnis: byDni.size, totalMonto };
+  }, [sisperMailBatch]);
+
+  const handleSendSisperEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sisperMailBatch) return;
+    setSisperMailError("");
+
+    const trimmedTo = sisperMailTo.trim();
+    if (!trimmedTo) {
+      setSisperMailError("Ingrese el correo electrónico destinatario de SISPER.");
+      return;
+    }
+
+    setSendingSisperMail(true);
+    try {
+      const res = await sendConsolidatedSisperEmailAction({
+        recipients: trimmedTo,
+        subject: sisperMailSubject.trim(),
+        message: sisperMailMessage.trim(),
+        batchId: sisperMailBatch.id,
+        liquidationIds: sisperMailBatch.liquidaciones.map((l) => l.id),
+        anio: sisperMailBatch.anio,
+        mes: sisperMailBatch.mes,
+        descripcion: sisperMailBatch.descripcion,
+      });
+
+      if (res.error) {
+        setSisperMailError(res.error);
+      } else {
+        setSisperMailBatch(null);
+        setSuccessMsg(
+          `Nómina SISPER (${res.fileName}, ${res.uniqueAgentsCount} agente(s) únicos por ${formatCurrency(res.totalSueldos || 0)}) enviada correctamente a ${(res.sentTo || []).join(", ")}.`
+        );
+      }
+    } catch (err: any) {
+      setSisperMailError(err?.message || "No se pudo enviar el correo a SISPER.");
+    } finally {
+      setSendingSisperMail(false);
+    }
+  };
 
   const handleMonthOrYearChange = (nextMes: number, nextAnio: number) => {
     const prevAutoDesc = `${MONTHS[targetMes - 1]} ${targetAnio}`;
@@ -818,6 +899,19 @@ export function ConsolidationClient({
                     <span>Descargar Planilla SISPER Unificada</span>
                   </Button>
 
+                  {canClosePeriod && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={selectedLiquidations.length === 0 || downloadingKey !== null || sendingSisperMail}
+                      onClick={() => openSisperMailModal(draftBatch)}
+                      className="w-full h-9.5 border-indigo-500/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 font-bold text-xs gap-2 cursor-pointer"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      <span>Enviar Nómina a SISPER por Correo</span>
+                    </Button>
+                  )}
+
                   <Button
                     type="button"
                     variant="outline"
@@ -874,11 +968,11 @@ export function ConsolidationClient({
         <div className="space-y-5">
           {/* Annual Header Bar */}
           <Card className="border-border bg-card">
-            <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-4 w-4 text-emerald-500" />
-                  <Label className="text-xs font-bold text-foreground">Año Fiscal:</Label>
+            <CardContent className="p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 min-w-0">
+                <div className="flex items-center gap-2 shrink-0">
+                  <Calendar className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <Label className="text-xs font-bold text-foreground whitespace-nowrap">Año Fiscal:</Label>
                   <select
                     value={selectedHistoryYear}
                     onChange={(e) => setSelectedHistoryYear(Number(e.target.value))}
@@ -892,21 +986,21 @@ export function ConsolidationClient({
                   </select>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground border-l border-border pl-3">
-                  <span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground sm:border-l sm:border-border sm:pl-3 min-w-0">
+                  <span className="whitespace-nowrap">
                     Lotes: <strong className="text-foreground">{historyBatchesForYear.length}</strong>
                   </span>
-                  <span>
+                  <span className="whitespace-nowrap">
                     Liquidaciones: <strong className="text-foreground">{annualTotals.liqs}</strong>
                   </span>
-                  <span>
-                    Sueldos: <strong className="text-blue-600 dark:text-blue-400 font-mono">{formatCurrency(annualTotals.sueldos)}</strong>
+                  <span className="whitespace-nowrap">
+                    Sueldos: <strong className="text-blue-600 dark:text-blue-400 font-mono tabular-nums">{formatCurrency(annualTotals.sueldos)}</strong>
                   </span>
-                  <span>
-                    Gastos: <strong className="text-teal-600 dark:text-teal-400 font-mono">{formatCurrency(annualTotals.gastos)}</strong>
+                  <span className="whitespace-nowrap">
+                    Gastos: <strong className="text-teal-600 dark:text-teal-400 font-mono tabular-nums">{formatCurrency(annualTotals.gastos)}</strong>
                   </span>
-                  <span>
-                    G.A.: <strong className="text-foreground font-mono">{formatCurrency(annualTotals.ga)}</strong>
+                  <span className="whitespace-nowrap">
+                    G.A.: <strong className="text-foreground font-mono tabular-nums">{formatCurrency(annualTotals.ga)}</strong>
                   </span>
                 </div>
               </div>
@@ -919,7 +1013,7 @@ export function ConsolidationClient({
                     downloadAnnualTgpWorkbook(historyBatchesForYear, selectedHistoryYear)
                   )
                 }
-                className="bg-emerald-600 hover:bg-emerald-500 text-zinc-950 font-extrabold text-xs h-9.5 px-4 gap-2 cursor-pointer shrink-0"
+                className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-zinc-950 font-extrabold text-xs h-9.5 px-4 gap-2 cursor-pointer shrink-0"
               >
                 {downloadingKey === `annual-${selectedHistoryYear}` ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -945,39 +1039,40 @@ export function ConsolidationClient({
               </CardContent>
             </Card>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {historyBatchesForYear.map((batch) => {
                 const isExpanded = expandedBatchId === batch.id;
                 return (
                   <Card key={batch.id} className="border-border bg-card overflow-hidden">
+                    {/* Fila superior: Identificación del lote + Métricas alineadas */}
                     <div className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                       <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 text-3xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 text-3xs font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0">
                             <Lock className="h-3 w-3" />
                             LOTE #{batch.id}
                           </span>
-                          <h3 className="text-sm sm:text-base font-bold text-foreground">
+                          <h3 className="text-sm sm:text-base font-bold text-foreground break-words">
                             {batch.descripcion}
                           </h3>
-                          <span className="rounded bg-muted px-2 py-0.5 text-3xs font-mono font-semibold text-muted-foreground border border-border">
+                          <span className="rounded bg-muted px-2 py-0.5 text-3xs font-mono font-semibold text-muted-foreground border border-border shrink-0">
                             {MONTHS[batch.mes - 1]} {batch.anio}
                           </span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-3xs text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <Clock className="h-3 w-3 shrink-0" />
                             Cerrado: <strong className="text-foreground">{formatDateTime(batch.cerradaAt)}</strong>
                           </span>
                           {batch.cerradaPorNombre && (
-                            <span className="inline-flex items-center gap-1">
-                              <User className="h-3 w-3" />
+                            <span className="inline-flex items-center gap-1 break-words">
+                              <User className="h-3 w-3 shrink-0" />
                               Por: <strong className="text-foreground">{batch.cerradaPorNombre}</strong>
                             </span>
                           )}
-                          <span>
-                            <strong>{batch.liquidacionesCount}</strong> liquidación(es)
+                          <span className="whitespace-nowrap">
+                            <strong className="text-foreground">{batch.liquidacionesCount}</strong> liquidación(es)
                           </span>
                         </div>
 
@@ -988,36 +1083,38 @@ export function ConsolidationClient({
                         )}
                       </div>
 
-                      {/* Metrics */}
-                      <div className="grid grid-cols-3 gap-3 text-right shrink-0 border-y lg:border-y-0 lg:border-x border-border py-2 lg:py-0 lg:px-4">
-                        <div>
-                          <span className="text-[10px] uppercase font-bold text-muted-foreground block">
+                      {/* Métricas en tarjetas compactas siempre alineadas */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 shrink-0">
+                        <div className="rounded-lg border border-border/70 bg-muted/25 px-3 py-2 flex sm:flex-col items-center sm:items-end justify-between gap-1">
+                          <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide">
                             Sueldos
                           </span>
-                          <span className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400">
+                          <span className="text-xs font-mono tabular-nums font-bold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                             {formatCurrency(batch.totalSueldos)}
                           </span>
                         </div>
-                        <div>
-                          <span className="text-[10px] uppercase font-bold text-muted-foreground block">
+                        <div className="rounded-lg border border-border/70 bg-muted/25 px-3 py-2 flex sm:flex-col items-center sm:items-end justify-between gap-1">
+                          <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide">
                             Gastos Disp.
                           </span>
-                          <span className="text-xs font-mono font-bold text-teal-600 dark:text-teal-400">
+                          <span className="text-xs font-mono tabular-nums font-bold text-teal-600 dark:text-teal-400 whitespace-nowrap">
                             {formatCurrency(batch.totalGastosDisponible)}
                           </span>
                         </div>
-                        <div>
-                          <span className="text-[10px] uppercase font-bold text-muted-foreground block">
+                        <div className="rounded-lg border border-border/70 bg-muted/25 px-3 py-2 flex sm:flex-col items-center sm:items-end justify-between gap-1">
+                          <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wide">
                             G.A.
                           </span>
-                          <span className="text-xs font-mono font-bold text-foreground">
+                          <span className="text-xs font-mono tabular-nums font-bold text-foreground whitespace-nowrap">
                             {formatCurrency(batch.totalGa)}
                           </span>
                         </div>
                       </div>
+                    </div>
 
-                      {/* Download & Expand actions */}
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {/* Barra inferior de acciones: Reportes a la izquierda, Ver liquidaciones a la derecha */}
+                    <div className="px-4 py-2.5 border-t border-border/70 bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
                           size="sm"
@@ -1027,9 +1124,9 @@ export function ConsolidationClient({
                               downloadConsolidatedTgpWorkbook(batch, workspace.closedBatches)
                             )
                           }
-                          className="h-8 px-2.5 text-3xs font-bold bg-emerald-600 hover:bg-emerald-500 text-zinc-950 gap-1 cursor-pointer"
+                          className="h-8 px-3 text-3xs font-bold bg-emerald-600 hover:bg-emerald-500 text-zinc-950 gap-1.5 cursor-pointer"
                         >
-                          <FileSpreadsheet className="h-3.5 w-3.5" />
+                          <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                           <span>TGP (6 Hojas)</span>
                         </Button>
 
@@ -1043,11 +1140,26 @@ export function ConsolidationClient({
                               downloadConsolidatedSisperWorkbook(batch)
                             )
                           }
-                          className="h-8 px-2.5 text-3xs font-bold border-blue-500/35 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 gap-1 cursor-pointer"
+                          className="h-8 px-3 text-3xs font-bold border-blue-500/35 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 gap-1.5 cursor-pointer"
                         >
-                          <Download className="h-3 w-3" />
+                          <Download className="h-3.5 w-3.5 shrink-0" />
                           <span>SISPER</span>
                         </Button>
+
+                        {canClosePeriod && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={downloadingKey !== null || sendingSisperMail}
+                            onClick={() => openSisperMailModal(batch)}
+                            title="Enviar nómina SISPER adjunta por correo electrónico"
+                            className="h-8 px-3 text-3xs font-bold border-indigo-500/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 gap-1.5 cursor-pointer"
+                          >
+                            <Mail className="h-3.5 w-3.5 shrink-0" />
+                            <span>Enviar SISPER</span>
+                          </Button>
+                        )}
 
                         <Button
                           type="button"
@@ -1059,29 +1171,33 @@ export function ConsolidationClient({
                               downloadConsolidatedTesoreriaWorkbook(batch)
                             )
                           }
-                          className="h-8 px-2.5 text-3xs font-bold border-teal-500/35 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 gap-1 cursor-pointer"
+                          className="h-8 px-3 text-3xs font-bold border-teal-500/35 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 gap-1.5 cursor-pointer"
                         >
-                          <Landmark className="h-3 w-3" />
+                          <Landmark className="h-3.5 w-3.5 shrink-0" />
                           <span>Tesorería</span>
                         </Button>
-
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setExpandedBatchId(isExpanded ? null : batch.id)
-                          }
-                          className="h-8 px-2 text-3xs font-semibold text-muted-foreground hover:text-foreground gap-1 cursor-pointer"
-                        >
-                          <span>{isExpanded ? "Ocultar" : "Ver liquidaciones"}</span>
-                          {isExpanded ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
                       </div>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setExpandedBatchId(isExpanded ? null : batch.id)
+                        }
+                        className="w-full sm:w-auto h-8 px-3 text-3xs font-semibold border-border bg-background hover:bg-muted text-foreground gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <span>
+                          {isExpanded
+                            ? "Ocultar liquidaciones"
+                            : `Ver liquidaciones (${batch.liquidacionesCount})`}
+                        </span>
+                        {isExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                      </Button>
                     </div>
 
                     {isExpanded && (
@@ -1089,14 +1205,14 @@ export function ConsolidationClient({
                         <Table>
                           <TableHeader className="bg-muted/40">
                             <TableRow className="hover:bg-transparent border-border">
-                              <TableHead className="text-3xs font-bold uppercase py-2">Liquidación</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase py-2 whitespace-nowrap">Liquidación</TableHead>
                               <TableHead className="text-3xs font-bold uppercase">Obra Social</TableHead>
-                              <TableHead className="text-3xs font-bold uppercase">Convenio / Cta.</TableHead>
-                              <TableHead className="text-3xs font-bold uppercase">Expte / Norma</TableHead>
-                              <TableHead className="text-3xs font-bold uppercase text-right">Sueldos</TableHead>
-                              <TableHead className="text-3xs font-bold uppercase text-right">Gastos Disp.</TableHead>
-                              <TableHead className="text-3xs font-bold uppercase text-right">G.A.</TableHead>
-                              <TableHead className="text-3xs font-bold uppercase text-right">Detalle</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase whitespace-nowrap">Convenio / Cta.</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase whitespace-nowrap">Expte / Norma</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase text-right whitespace-nowrap">Sueldos</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase text-right whitespace-nowrap">Gastos Disp.</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase text-right whitespace-nowrap">G.A.</TableHead>
+                              <TableHead className="text-3xs font-bold uppercase text-right whitespace-nowrap">Detalle</TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
@@ -1113,7 +1229,9 @@ export function ConsolidationClient({
                                       <ExternalLink className="h-3 w-3 shrink-0" />
                                     </Link>
                                   </TableCell>
-                                  <TableCell className="py-2 font-semibold">{liq.clienteSigla}</TableCell>
+                                  <TableCell className="py-2 font-semibold max-w-[240px] truncate" title={liq.clienteNombre}>
+                                    {liq.clienteSigla}
+                                  </TableCell>
                                   <TableCell className="py-2 whitespace-nowrap">
                                     <span className="font-semibold">{liq.convenio}</span>{" "}
                                     <span className="font-mono text-3xs text-muted-foreground">({liq.ctaCteTgp})</span>
@@ -1121,13 +1239,13 @@ export function ConsolidationClient({
                                   <TableCell className="py-2 font-mono text-3xs whitespace-nowrap">
                                     {liq.expediente || "-"} {liq.normaLegal ? `· ${liq.normaLegal}` : ""}
                                   </TableCell>
-                                  <TableCell className="py-2 text-right font-mono text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                                  <TableCell className="py-2 text-right font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap">
                                     {formatCurrency(liq.totalSueldos)}
                                   </TableCell>
-                                  <TableCell className="py-2 text-right font-mono text-teal-600 dark:text-teal-400 whitespace-nowrap">
+                                  <TableCell className="py-2 text-right font-mono tabular-nums text-teal-600 dark:text-teal-400 whitespace-nowrap">
                                     {formatCurrency(liq.totalGastosDisponible)}
                                   </TableCell>
-                                  <TableCell className="py-2 text-right font-mono whitespace-nowrap">
+                                  <TableCell className="py-2 text-right font-mono tabular-nums whitespace-nowrap">
                                     {formatCurrency(liq.ga)}
                                   </TableCell>
                                   <TableCell className="py-2 text-right whitespace-nowrap">
@@ -1154,6 +1272,144 @@ export function ConsolidationClient({
           )}
         </div>
       )}
+
+      {/* Modal de envío de Nómina Consolidada SISPER por Correo (destinatario manual) */}
+      <Dialog
+        open={!!sisperMailBatch}
+        onOpenChange={(open) => {
+          if (!open && !sendingSisperMail) {
+            setSisperMailBatch(null);
+            setSisperMailError("");
+          }
+        }}
+      >
+        <DialogContent className="w-full max-w-[95vw] sm:max-w-lg max-h-[90vh] overflow-y-auto bg-card border-border text-card-foreground">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
+              <Mail className="h-5 w-5 text-indigo-500 shrink-0" />
+              <span>Enviar Nómina Consolidada a SISPER</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
+              Adjuntará automáticamente el archivo Excel de 2 columnas (<strong>DNI</strong> y <strong>MONTO</strong>, agrupado por agente) listo para importación directa en SISPER.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSendSisperEmail} className="space-y-3.5 py-1">
+            {sisperMailError && (
+              <div className="flex items-start gap-2 rounded-lg bg-red-500/10 border border-red-500/25 p-2.5 text-xs text-red-600 dark:text-red-400">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span className="break-words">{sisperMailError}</span>
+              </div>
+            )}
+
+            {sisperMailBatch && (
+              <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Lote / Período:</span>
+                  <strong className="text-foreground text-right break-words">
+                    {sisperMailBatch.id ? `Lote #${sisperMailBatch.id} · ` : "Borrador · "}
+                    {sisperMailBatch.descripcion}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Liquidaciones / Agentes únicos (DNI):</span>
+                  <strong className="text-foreground font-mono">
+                    {sisperMailBatch.liquidacionesCount} liq. · {sisperBatchStats.uniqueDnis.toLocaleString("es-AR")} DNI
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Importe Total Nómina SISPER:</span>
+                  <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                    {formatCurrency(sisperBatchStats.totalMonto)}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sisper-mail-to" className="text-xs font-semibold text-foreground">
+                Correo destinatario de SISPER <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="sisper-mail-to"
+                type="text"
+                required
+                disabled={sendingSisperMail}
+                value={sisperMailTo}
+                onChange={(e) => {
+                  setSisperMailTo(e.target.value);
+                  if (sisperMailError) setSisperMailError("");
+                }}
+                placeholder="ej. liquidaciones@sisper.corrientes.gob.ar"
+                className="h-9 text-xs font-mono bg-background"
+              />
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                Ingresá el correo manualmente (podés separar múltiples casillas con coma). Cuando se defina el correo oficial de SISPER, se podrá dejar precargado por defecto.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sisper-mail-subject" className="text-xs font-semibold text-foreground">
+                Asunto
+              </Label>
+              <Input
+                id="sisper-mail-subject"
+                type="text"
+                disabled={sendingSisperMail}
+                value={sisperMailSubject}
+                onChange={(e) => setSisperMailSubject(e.target.value)}
+                className="h-9 text-xs bg-background"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="sisper-mail-message" className="text-xs font-semibold text-foreground">
+                Mensaje (opcional)
+              </Label>
+              <textarea
+                id="sisper-mail-message"
+                rows={4}
+                disabled={sendingSisperMail}
+                value={sisperMailMessage}
+                onChange={(e) => setSisperMailMessage(e.target.value)}
+                className="w-full rounded-lg border border-border bg-background p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-y"
+              />
+            </div>
+
+            <DialogFooter className="gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={sendingSisperMail}
+                onClick={() => {
+                  setSisperMailBatch(null);
+                  setSisperMailError("");
+                }}
+                className="text-xs cursor-pointer"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={sendingSisperMail || sisperBatchStats.uniqueDnis === 0 || !sisperMailTo.trim()}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs gap-1.5 cursor-pointer"
+              >
+                {sendingSisperMail ? (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    Enviando a SISPER...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    Enviar Nómina por Correo
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Confirmation Modal for Closing Batch */}
       <Dialog open={isCloseModalOpen} onOpenChange={setIsCloseModalOpen}>

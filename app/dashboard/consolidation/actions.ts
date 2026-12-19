@@ -10,6 +10,8 @@ import { resolveUserEmpresaId } from "@/lib/hospital-resolver";
 import { cleanCuit } from "@/lib/hospital-mapping";
 import { detectErpBillingCircuit } from "@/lib/erp-circuit";
 import { formatLiquidationCode } from "@/lib/liquidation-number";
+import { buildConsolidatedSisperWorkbook } from "@/lib/export-consolidation-excel";
+import { sendConsolidatedSisperEmail } from "@/lib/email";
 import type {
   ConsolidationAgentRow,
   ConsolidationBatchData,
@@ -729,5 +731,211 @@ export async function closeConsolidationBatchAction(input: {
   } catch (e: any) {
     console.error("Error closing consolidation batch:", e);
     return { error: e.message || "Error al cerrar el lote de consolidación." };
+  }
+}
+
+/**
+ * Genera el Excel consolidado de SISPER (2 columnas: DNI | MONTO agrupado por DNI) en el servidor
+ * y lo envía por correo electrónico al destinatario ingresado manualmente en el modal.
+ */
+export async function sendConsolidatedSisperEmailAction(input: {
+  recipients: string;
+  subject?: string;
+  message?: string;
+  batchId?: number | null;
+  liquidationIds?: number[];
+  anio: number;
+  mes: number;
+  descripcion: string;
+}): Promise<{
+  success?: boolean;
+  sentTo?: string[];
+  uniqueAgentsCount?: number;
+  totalSueldos?: number;
+  fileName?: string;
+  error?: string;
+}> {
+  try {
+    const access = await assertConsolidationOperatorAccess(true);
+    if (access.error) return { error: access.error };
+
+    // Parsear y validar uno o varios destinatarios (separados por coma, punto y coma o salto de línea)
+    const rawTokens = String(input.recipients || "")
+      .split(/[,;\n]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    const uniqueEmails = Array.from(new Set(rawTokens));
+    if (uniqueEmails.length === 0) {
+      return { error: "Ingrese al menos un correo electrónico destinatario de SISPER." };
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const invalidEmails = uniqueEmails.filter((e) => !emailRegex.test(e));
+    if (invalidEmails.length > 0) {
+      return {
+        error: `Formato de correo inválido: ${invalidEmails.join(", ")}`,
+      };
+    }
+
+    const liquidationInclude = {
+      rc: {
+        include: {
+          cliente: true,
+          appliedAsRc: {
+            include: {
+              fc: {
+                select: { id: true, puntoVenta: true, numero: true },
+              },
+            },
+          },
+        },
+      },
+      details: {
+        include: {
+          hospital: true,
+        },
+      },
+      distributions: {
+        include: {
+          agent: {
+            include: { hospital: true },
+          },
+        },
+      },
+    };
+
+    let batchMeta: {
+      id: number | null;
+      anio: number;
+      mes: number;
+      descripcion: string;
+      observaciones: string | null;
+      cerradaPorNombre: string | null;
+      cerradaAt: string | null;
+    };
+    let rawLiqs: any[] = [];
+
+    if (input.batchId && Number.isInteger(input.batchId) && input.batchId > 0) {
+      const closedBatch = await prisma.consolidacion.findUnique({
+        where: { id: input.batchId },
+        include: {
+          liquidaciones: {
+            include: liquidationInclude,
+            orderBy: { id: "asc" },
+          },
+        },
+      });
+      if (!closedBatch) {
+        return { error: "El lote de consolidación seleccionado no existe." };
+      }
+      rawLiqs = closedBatch.liquidaciones || [];
+      batchMeta = {
+        id: closedBatch.id,
+        anio: closedBatch.anio,
+        mes: closedBatch.mes,
+        descripcion: closedBatch.descripcion,
+        observaciones: closedBatch.observaciones || null,
+        cerradaPorNombre: closedBatch.cerradaPorNombre || null,
+        cerradaAt:
+          closedBatch.cerradaAt instanceof Date
+            ? closedBatch.cerradaAt.toISOString()
+            : null,
+      };
+    } else {
+      const uniqueIds = Array.from(
+        new Set((input.liquidationIds || []).filter((id) => Number.isInteger(id) && id > 0))
+      );
+      if (uniqueIds.length === 0) {
+        return { error: "Seleccione al menos una liquidación distribuida para enviar la nómina a SISPER." };
+      }
+      rawLiqs = await prisma.liquidacion.findMany({
+        where: {
+          id: { in: uniqueIds },
+          status: { in: ["DISTRIBUIDA", "DISTRIBUIDO"] },
+          consolidacionId: null,
+        },
+        include: liquidationInclude,
+        orderBy: { id: "asc" },
+      });
+      if (rawLiqs.length === 0) {
+        return { error: "No se encontraron liquidaciones distribuidas válidas para el envío." };
+      }
+      batchMeta = {
+        id: null,
+        anio: Number(input.anio) || new Date().getFullYear(),
+        mes: Number(input.mes) || new Date().getMonth() + 1,
+        descripcion: String(input.descripcion || "").trim() || `${input.mes}/${input.anio}`,
+        observaciones: null,
+        cerradaPorNombre: null,
+        cerradaAt: null,
+      };
+    }
+
+    const hydrated = await hydrateLiquidationsForConsolidation(rawLiqs);
+    const batchData = aggregateBatchSummary(batchMeta, hydrated);
+
+    // Calcular cantidad de DNIs únicos y monto total real que llevará la planilla SISPER
+    const montoByDni = new Map<string, number>();
+    for (const liq of batchData.liquidaciones) {
+      for (const ag of liq.agentRows) {
+        const imp = round2(Number(ag.importe || 0));
+        if (imp <= 0) continue;
+        const cleanDni = String(ag.dni || "").replace(/\D/g, "");
+        if (!cleanDni) continue;
+        montoByDni.set(cleanDni, round2((montoByDni.get(cleanDni) || 0) + imp));
+      }
+    }
+
+    if (montoByDni.size === 0) {
+      return {
+        error: "Las liquidaciones seleccionadas no tienen agentes con montos asignados para enviar a SISPER.",
+      };
+    }
+
+    const totalSisper = round2(
+      Array.from(montoByDni.values()).reduce((sum, v) => sum + v, 0)
+    );
+
+    const { workbook, fileName } = await buildConsolidatedSisperWorkbook(batchData);
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    const attachmentBuffer = Buffer.from(arrayBuffer as ArrayBuffer);
+
+    const finalSubject =
+      String(input.subject || "").trim() ||
+      `Nómina Consolidada SISPER - ${batchData.descripcion}`;
+
+    const mailRes = await sendConsolidatedSisperEmail({
+      to: uniqueEmails,
+      subject: finalSubject,
+      bodyMessage: input.message,
+      batchLabel: batchData.descripcion,
+      batchId: batchData.id,
+      liquidacionesCount: batchData.liquidacionesCount,
+      uniqueAgentsCount: montoByDni.size,
+      totalSueldos: totalSisper,
+      senderName: access.userName || "Operador UEP",
+      attachmentFileName: fileName,
+      attachmentBuffer,
+    });
+
+    if (!mailRes.success) {
+      return {
+        error: mailRes.error || "No se pudo enviar el correo a SISPER.",
+      };
+    }
+
+    return {
+      success: true,
+      sentTo: uniqueEmails,
+      uniqueAgentsCount: montoByDni.size,
+      totalSueldos: totalSisper,
+      fileName,
+    };
+  } catch (e: any) {
+    console.error("Error sending consolidated SISPER email:", e);
+    return {
+      error: e?.message || "Error inesperado al enviar la nómina consolidada a SISPER.",
+    };
   }
 }

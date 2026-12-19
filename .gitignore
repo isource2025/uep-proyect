@@ -47,4 +47,8 @@ next-env.d.ts
 AGENTS.md
 CLAUDE.md
 
+# local database backups
+*.bak
+Gestion_UGP*.zip
+
 .vscode/

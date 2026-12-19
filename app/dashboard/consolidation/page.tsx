@@ -76,6 +76,7 @@ export default async function ConsolidationPage({
         initialError={workspaceRes.error}
         canClosePeriod={!isReadOnlyAuditor}
         initialTab={initialTab}
+        defaultSisperEmail={(process.env.SISPER_EMAIL || "").trim()}
       />
     </div>
   );

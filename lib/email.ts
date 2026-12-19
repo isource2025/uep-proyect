@@ -1,12 +1,19 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { getAppUrl } from "@/lib/auth-config";
 
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 export interface SendEmailInput {
   to: string | string[];
   subject: string;
   text: string;
   html: string;
   replyTo?: string;
+  attachments?: EmailAttachment[];
 }
 
 export interface SendEmailResult {
@@ -145,6 +152,9 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
         subject: input.subject,
         text: input.text,
         html: input.html,
+        ...(input.attachments && input.attachments.length > 0
+          ? { attachments: input.attachments }
+          : {}),
       });
 
       return { success: true, messageId: info.messageId };
@@ -479,5 +489,145 @@ export async function sendHospitalRectificationResolutionEmail(
     subject,
     text: textLines.join("\n"),
     html,
+  });
+}
+
+export interface ConsolidatedSisperEmailParams {
+  to: string[];
+  subject: string;
+  bodyMessage?: string;
+  batchLabel: string;
+  batchId: number | null;
+  liquidacionesCount: number;
+  uniqueAgentsCount: number;
+  totalSueldos: number;
+  senderName: string;
+  attachmentFileName: string;
+  attachmentBuffer: Buffer;
+}
+
+export async function sendConsolidatedSisperEmail(
+  params: ConsolidatedSisperEmailParams
+): Promise<SendEmailResult> {
+  const formattedTotal = new Intl.NumberFormat("es-AR", {
+    style: "currency",
+    currency: "ARS",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(params.totalSueldos || 0);
+
+  const badgeText = params.batchId
+    ? `LOTE CONSOLIDADO #${params.batchId}`
+    : "CONSOLIDADO EN CURSO (BORRADOR)";
+  const accentBg = params.batchId ? "#059669" : "#2563eb";
+  const customNote = (params.bodyMessage || "").trim();
+
+  const html = `<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtml(params.subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#18181b;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background-color:#f4f4f5;padding:24px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e4e4e7;">
+            <tr>
+              <td style="background-color:#0f172a;padding:24px 28px;border-bottom:4px solid ${accentBg};">
+                <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;color:#94a3b8;text-transform:uppercase;margin-bottom:6px;">
+                  Unidad Ejecutora Provincial · MSP Corrientes
+                </div>
+                <div style="font-size:20px;font-weight:800;color:#ffffff;line-height:1.25;">
+                  Nómina Consolidada SISPER
+                </div>
+                <div style="margin-top:10px;display:inline-block;background-color:${accentBg};color:#ffffff;font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.4px;">
+                  ${escapeHtml(badgeText)}
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:26px 28px;">
+                <p style="margin:0 0 16px 0;font-size:14px;line-height:1.6;color:#334155;">
+                  Se adjunta la planilla consolidada de agentes para importación directa en <strong>SISPER</strong> en formato estándar de 2 columnas (<strong>DNI</strong> y <strong>MONTO</strong>, agrupado por agente).
+                </p>
+
+                ${
+                  customNote
+                    ? `<div style="margin:0 0 18px 0;padding:12px 14px;background-color:#f8fafc;border-left:3px solid ${accentBg};border-radius:6px;font-size:13px;line-height:1.55;color:#1e293b;white-space:pre-line;">${escapeHtml(customNote)}</div>`
+                    : ""
+                }
+
+                <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin-bottom:18px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+                  <tr>
+                    <td style="padding:10px 14px;font-size:12px;color:#64748b;border-bottom:1px solid #e2e8f0;">Período / Lote</td>
+                    <td style="padding:10px 14px;font-size:13px;font-weight:700;color:#0f172a;text-align:right;border-bottom:1px solid #e2e8f0;">${escapeHtml(params.batchLabel)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:10px 14px;font-size:12px;color:#64748b;border-bottom:1px solid #e2e8f0;">Liquidaciones incluidas</td>
+                    <td style="padding:10px 14px;font-size:13px;font-weight:700;color:#0f172a;text-align:right;border-bottom:1px solid #e2e8f0;">${params.liquidacionesCount}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:10px 14px;font-size:12px;color:#64748b;border-bottom:1px solid #e2e8f0;">Agentes únicos (DNI)</td>
+                    <td style="padding:10px 14px;font-size:13px;font-weight:700;color:#0f172a;text-align:right;border-bottom:1px solid #e2e8f0;">${params.uniqueAgentsCount.toLocaleString("es-AR")}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:10px 14px;font-size:12px;color:#64748b;border-bottom:1px solid #e2e8f0;">Importe Total Nómina</td>
+                    <td style="padding:10px 14px;font-size:14px;font-weight:800;color:#059669;text-align:right;border-bottom:1px solid #e2e8f0;font-family:monospace;">${escapeHtml(formattedTotal)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:10px 14px;font-size:12px;color:#64748b;border-bottom:1px solid #e2e8f0;">Archivo adjunto</td>
+                    <td style="padding:10px 14px;font-size:12px;font-weight:600;color:#1e293b;text-align:right;border-bottom:1px solid #e2e8f0;font-family:monospace;">${escapeHtml(params.attachmentFileName)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:10px 14px;font-size:12px;color:#64748b;">Remitido por</td>
+                    <td style="padding:10px 14px;font-size:13px;font-weight:600;color:#334155;text-align:right;">${escapeHtml(params.senderName)}</td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 24px;text-align:center;">
+                <p style="margin:0;font-size:11px;line-height:1.5;color:#94a3b8;">
+                  Mensaje enviado desde el Sistema de Gestión de Liquidaciones · Unidad Ejecutora Provincial (UEP).
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const textLines = [
+    "NÓMINA CONSOLIDADA SISPER - UNIDAD EJECUTORA PROVINCIAL (UEP)",
+    badgeText,
+    "",
+    "Se adjunta la planilla consolidada de agentes para importación directa en SISPER (2 columnas: DNI y MONTO, agrupado por DNI).",
+    ...(customNote ? ["", customNote] : []),
+    "",
+    `Período / Lote: ${params.batchLabel}`,
+    `Liquidaciones incluidas: ${params.liquidacionesCount}`,
+    `Agentes únicos (DNI): ${params.uniqueAgentsCount}`,
+    `Importe Total Nómina: ${formattedTotal}`,
+    `Archivo adjunto: ${params.attachmentFileName}`,
+    `Remitido por: ${params.senderName}`,
+  ];
+
+  return sendEmail({
+    to: params.to,
+    subject: params.subject,
+    text: textLines.join("\n"),
+    html,
+    attachments: [
+      {
+        filename: params.attachmentFileName,
+        content: params.attachmentBuffer,
+        contentType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+    ],
   });
 }

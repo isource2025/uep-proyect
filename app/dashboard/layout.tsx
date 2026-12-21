@@ -57,14 +57,14 @@ export default async function DashboardLayout({
 
   return (
     <DashboardProvider>
-      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground selection:bg-emerald-500 selection:text-zinc-950 font-sans">
+      <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground selection:bg-emerald-500 selection:text-zinc-950 font-sans print:block print:h-auto print:w-auto print:overflow-visible">
         <DashboardSidebar
           user={{
             ...(session.user as any),
             hospitalId: resolvedHospitalId,
           }}
         />
-        <div className="flex flex-1 flex-col overflow-hidden min-w-0">
+        <div className="flex flex-1 flex-col overflow-hidden min-w-0 print:block print:overflow-visible">
           <DashboardHeader
             user={{
               id: userId,
@@ -80,7 +80,7 @@ export default async function DashboardLayout({
             initialNotifications={initialNotifications}
             showNotifications={showNotifications}
           />
-          <main className="flex-1 overflow-y-auto bg-background p-4 sm:p-6 md:p-8 dark:bg-[#171717]">
+          <main className="flex-1 overflow-y-auto bg-background p-4 sm:p-6 md:p-8 dark:bg-[#171717] print:overflow-visible print:p-0 print:bg-white">
             {children}
           </main>
         </div>

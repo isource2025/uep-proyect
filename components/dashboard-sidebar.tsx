@@ -12,6 +12,7 @@ import {
   Users,
   UserCog,
   FileDown,
+  BookOpen,
   ChevronDown,
   X,
 } from "lucide-react";
@@ -85,6 +86,7 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
   const isDashboardActive = pathname === "/dashboard";
   const isLiquidationsActive = pathname.startsWith("/dashboard/liquidations");
   const isConsolidationActive = pathname.startsWith("/dashboard/consolidation");
+  const isHelpActive = pathname.startsWith("/dashboard/help");
   const canSeeConsolidation = isAdmin || userRoles.includes("3") || userRoles.includes("2");
 
   const sidebarNavContent = isHospitalUser ? (
@@ -115,6 +117,27 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
           </Link>
         );
       })}
+      {/* 5. Guía de Uso (Disponible para todos los perfiles) */}
+      <div className="pt-2 mt-2 border-t border-border/70">
+        <Link
+          href="/dashboard/help"
+          onClick={closeMobileSidebar}
+          className={cn(
+            "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200 group relative",
+            isHelpActive
+              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-l-2 border-emerald-500 rounded-l-none pl-2.5"
+              : "hover:bg-muted/80 hover:text-foreground text-muted-foreground"
+          )}
+        >
+          <BookOpen
+            className={cn(
+              "h-4 w-4 transition-colors",
+              isHelpActive ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground group-hover:text-foreground"
+            )}
+          />
+          <span>Guía de Uso</span>
+        </Link>
+      </div>
     </nav>
   ) : (
     <nav className="flex-1 space-y-1.5 px-4 py-6 overflow-y-auto">
@@ -243,6 +266,27 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
           )}
         </div>
       )}
+      {/* 5. Guía de Uso (Disponible para todos los perfiles) */}
+      <div className="pt-2 mt-2 border-t border-border/70">
+        <Link
+          href="/dashboard/help"
+          onClick={closeMobileSidebar}
+          className={cn(
+            "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200 group relative",
+            isHelpActive
+              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-l-2 border-emerald-500 rounded-l-none pl-2.5"
+              : "hover:bg-muted/80 hover:text-foreground text-muted-foreground"
+          )}
+        >
+          <BookOpen
+            className={cn(
+              "h-4 w-4 transition-colors",
+              isHelpActive ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground group-hover:text-foreground"
+            )}
+          />
+          <span>Guía de Uso</span>
+        </Link>
+      </div>
     </nav>
   );
 
@@ -260,7 +304,7 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
       {/* ---------------- MOBILE SIDEBAR DRAWER ---------------- */}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-border bg-card text-card-foreground shadow-2xl transition-transform duration-300 ease-in-out lg:hidden",
+          "fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-border bg-card text-card-foreground shadow-2xl transition-transform duration-300 ease-in-out lg:hidden print:hidden",
           isMobileOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
@@ -299,7 +343,7 @@ export function DashboardSidebar({ user }: DashboardSidebarProps) {
       {/* ---------------- DESKTOP SIDEBAR ---------------- */}
       <aside
         className={cn(
-          "hidden lg:flex flex-col border-r border-border bg-card text-card-foreground transition-all duration-300 ease-in-out shrink-0 overflow-hidden",
+          "hidden lg:flex flex-col border-r border-border bg-card text-card-foreground transition-all duration-300 ease-in-out shrink-0 overflow-hidden print:hidden",
           isDesktopCollapsed
             ? "w-0 border-r-0 opacity-0 pointer-events-none"
             : "w-64 opacity-100"

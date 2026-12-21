@@ -16,7 +16,7 @@ import { ThemeToggle } from "./theme-toggle";
 import { NotificationBell } from "./notification-bell";
 import type { InAppNotificationItem } from "@/lib/notification-types";
 import Link from "next/link";
-import { User as UserIcon, LogOut, Shield, ChevronDown, Calendar, Menu, PanelLeft, Loader2, AlertTriangle, CheckCircle2, ArrowRight } from "lucide-react";
+import { User as UserIcon, LogOut, Shield, ChevronDown, Calendar, Menu, PanelLeft, Loader2, AlertTriangle, CheckCircle2, ArrowRight, HelpCircle } from "lucide-react";
 import { useDashboard } from "./dashboard-context";
 import type { SisperPeriodStatus } from "@/lib/periods";
 import { cn } from "@/lib/utils";
@@ -87,7 +87,7 @@ export function DashboardHeader({
   };
 
   return (
-    <header className="flex h-16 w-full max-w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3 sm:px-6 dark:bg-[#171717] transition-colors overflow-x-clip">
+    <header className="flex h-16 w-full max-w-full shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3 sm:px-6 dark:bg-[#171717] transition-colors overflow-x-clip print:hidden">
       {/* Left side: Sidebar Toggle & Period Widget */}
       <div className="flex flex-1 min-w-0 items-center gap-2 sm:gap-4">
         {/* Mobile Toggle Button */}
@@ -218,8 +218,16 @@ export function DashboardHeader({
         )}
       </div>
 
-      {/* Right side: User Actions & Theme Toggle */}
+      {/* Right side: Help Shortcut, Notifications, Theme Toggle & User */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+        <Link
+          href="/dashboard/help"
+          title="Guía de Uso del Sistema"
+          aria-label="Abrir Guía de Uso"
+          className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-muted transition-colors shrink-0"
+        >
+          <HelpCircle className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+        </Link>
         {showNotifications && (
           <NotificationBell
             userId={user.id}
